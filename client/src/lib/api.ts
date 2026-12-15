@@ -117,6 +117,18 @@ export const api = {
         `/api/agency/leads/${leadId}/reanalyze`,
         { method: 'POST' },
       ),
+    notifyAssignedCounselor: (leadId: string) =>
+      request<{
+        counselor: Counselor;
+        counselorReportUrl: string;
+        notification: {
+          whatsappStatus: 'sent' | 'logged_preview' | 'failed';
+          emailStatus: 'sent' | 'logged_preview' | 'failed';
+          whatsappDeepLink: string;
+          emailMailtoLink: string;
+          messagePreview: string;
+        };
+      }>(`/api/agency/leads/${leadId}/notify`, { method: 'POST' }),
     visaRules: () => request<{ rules: VisaRule[] }>('/api/agency/visa-rules'),
     refreshVisaRules: () =>
       request<{ updatedCount: number; source: string; refreshedAt: string; rules: VisaRule[] }>(

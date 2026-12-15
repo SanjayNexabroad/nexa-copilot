@@ -213,6 +213,8 @@ export interface StudentReportAdminRow {
   status: LeadStatus;
   assigned_counselor_id: string | null;
   assigned_counselor_name: string | null;
+  assigned_counselor_whatsapp?: string | null;
+  assigned_counselor_email?: string | null;
   counselor_token: string;
   student_token: string;
   created_at: string;

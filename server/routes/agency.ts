@@ -408,6 +408,8 @@ router.get('/leads', async (req: AuthenticatedRequest, res) => {
               sr.status,
               sr.assigned_counselor_id,
               c.name AS assigned_counselor_name,
+              c.whatsapp AS assigned_counselor_whatsapp,
+              c.email AS assigned_counselor_email,
               sr.counselor_token,
               sr.student_token,
               sr.created_at,
@@ -533,6 +535,8 @@ router.post('/leads/:id/assign', async (req: AuthenticatedRequest, res) => {
               sr.status,
               sr.assigned_counselor_id,
               c.name AS assigned_counselor_name,
+              c.whatsapp AS assigned_counselor_whatsapp,
+              c.email AS assigned_counselor_email,
               sr.counselor_token,
               sr.student_token,
               sr.created_at,
@@ -551,6 +555,77 @@ router.post('/leads/:id/assign', async (req: AuthenticatedRequest, res) => {
   } catch (err) {
     console.error('[agency/leads/assign] error:', err);
     res.status(500).json({ error: 'Failed to assign lead to counselor.' });
+  }
+});
+
+router.post('/leads/:id/notify', async (req: AuthenticatedRequest, res) => {
+  try {
+    const db = await getDb();
+    const agencyId = req.agencyId!;
+    const leadId = req.params.id;
+
+    const [agencyRes, leadRes] = await Promise.all([
+      db.query<{ name: string }>('SELECT name FROM agencies WHERE id = $1 LIMIT 1', [agencyId]),
+      db.query<{
+        id: string;
+        student_name: string;
+        phone_whatsapp: string;
+        target_country: string;
+        risk_level: RiskLevel;
+        counselor_token: string;
+        status: string;
+        assigned_counselor_id: string | null;
+      }>(
+        `SELECT id, student_name, phone_whatsapp, target_country, risk_level,
+                counselor_token, status, assigned_counselor_id
+         FROM student_reports
+         WHERE id = $1 AND agency_id = $2
+         LIMIT 1`,
+        [leadId, agencyId],
+      ),
+    ]);
+
+    const agency = agencyRes.rows[0];
+    const lead = leadRes.rows[0];
+    if (!agency || !lead) {
+      res.status(404).json({ error: 'Lead not found for your agency.' });
+      return;
+    }
+    if (!lead.assigned_counselor_id) {
+      res.status(400).json({ error: 'Lead is not assigned to a counselor yet.' });
+      return;
+    }
+
+    const counselorRes = await db.query<Counselor>(
+      'SELECT id, agency_id, name, whatsapp, email, created_at FROM counselors WHERE id = $1 AND agency_id = $2 LIMIT 1',
+      [lead.assigned_counselor_id, agencyId],
+    );
+    const counselor = counselorRes.rows[0];
+    if (!counselor) {
+      res.status(404).json({ error: 'Assigned counselor no longer exists.' });
+      return;
+    }
+
+    const baseUrl = resolveBaseUrl(req);
+    const counselorReportUrl = `${baseUrl}/c/${lead.counselor_token}`;
+    const notification = await dispatchCounselorHandoff({
+      agencyName: agency.name,
+      counselor,
+      studentName: lead.student_name,
+      studentPhone: lead.phone_whatsapp,
+      targetCountry: lead.target_country,
+      riskLevel: lead.risk_level,
+      counselorReportUrl,
+    });
+
+    res.json({
+      counselor,
+      counselorReportUrl,
+      notification,
+    });
+  } catch (err) {
+    console.error('[agency/leads/notify] error:', err);
+    res.status(500).json({ error: 'Failed to prepare counselor notification.' });
   }
 });
 
@@ -674,6 +749,8 @@ router.post('/leads/:id/reanalyze', async (req: AuthenticatedRequest, res) => {
               sr.status,
               sr.assigned_counselor_id,
               c.name AS assigned_counselor_name,
+              c.whatsapp AS assigned_counselor_whatsapp,
+              c.email AS assigned_counselor_email,
               sr.counselor_token,
               sr.student_token,
               sr.created_at,

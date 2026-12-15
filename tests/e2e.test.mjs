@@ -235,7 +235,7 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   assert.equal(assignData.lead.assigned_counselor_name, 'Riya Kapoor');
   assert.ok(assignData.counselorReportUrl.includes('/c/'));
 
-  // 9. Verify Strict Cutoff (cannot re-assign an already assigned lead)
+  // 9. Verify Strict Cutoff (cannot re-assign an already assigned lead) & Notify Endpoint
   const reAssignRes = await fetch(`${BASE_URL}/api/agency/leads/${leads[0].id}/assign`, {
     method: 'POST',
     headers: {
@@ -245,6 +245,16 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
     body: JSON.stringify({ counselorId: counselor.id }),
   });
   assert.equal(reAssignRes.status, 409);
+
+  const notifyRes = await fetch(`${BASE_URL}/api/agency/leads/${leads[0].id}/notify`, {
+    method: 'POST',
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(notifyRes.status, 200);
+  const notifyData = await notifyRes.json();
+  assert.equal(notifyData.counselor.email, 'riya@apexoverseas.test');
+  assert.ok(notifyData.notification.whatsappDeepLink.includes('wa.me/'));
+  assert.ok(notifyData.notification.emailMailtoLink.startsWith('mailto:'));
 
   // 10. Verify Counselor Private Cheat Sheet (Detailed Expert Output B)
   const counselorReportRes = await fetch(

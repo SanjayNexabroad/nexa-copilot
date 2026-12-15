@@ -42,6 +42,8 @@ type LeadFilter = 'All' | 'Unassigned' | 'Assigned';
 interface HandoffReceipt {
   leadName: string;
   counselorName: string;
+  counselorWhatsapp?: string;
+  counselorEmail?: string;
   counselorReportUrl: string;
   whatsappStatus: string;
   emailStatus: string;
@@ -109,6 +111,7 @@ export function AdminDashboard() {
   const [leadFilter, setLeadFilter] = useState<LeadFilter>('All');
   const [leadSearch, setLeadSearch] = useState('');
   const [assigningLeadId, setAssigningLeadId] = useState<string | null>(null);
+  const [notifyingLeadId, setNotifyingLeadId] = useState<string | null>(null);
   const [reanalyzingLeadId, setReanalyzingLeadId] = useState<string | null>(null);
   const [reanalyzeMessage, setReanalyzeMessage] = useState('');
   const [handoffReceipt, setHandoffReceipt] = useState<HandoffReceipt | null>(null);
@@ -288,6 +291,8 @@ export function AdminDashboard() {
       setHandoffReceipt({
         leadName: res.lead.student_name,
         counselorName: res.lead.assigned_counselor_name || 'Counselor',
+        counselorWhatsapp: res.lead.assigned_counselor_whatsapp || undefined,
+        counselorEmail: res.lead.assigned_counselor_email || undefined,
         counselorReportUrl: res.counselorReportUrl,
         whatsappStatus: res.notification.whatsappStatus,
         emailStatus: res.notification.emailStatus,
@@ -298,6 +303,29 @@ export function AdminDashboard() {
       setError(err instanceof Error ? err.message : 'Assignment failed');
     } finally {
       setAssigningLeadId(null);
+    }
+  };
+
+  const handleNotifyAssignedLead = async (lead: StudentReportAdminRow) => {
+    setError('');
+    setNotifyingLeadId(lead.id);
+    try {
+      const res = await api.agency.notifyAssignedCounselor(lead.id);
+      setHandoffReceipt({
+        leadName: lead.student_name,
+        counselorName: res.counselor.name,
+        counselorWhatsapp: res.counselor.whatsapp,
+        counselorEmail: res.counselor.email,
+        counselorReportUrl: res.counselorReportUrl,
+        whatsappStatus: res.notification.whatsappStatus,
+        emailStatus: res.notification.emailStatus,
+        whatsappDeepLink: res.notification.whatsappDeepLink,
+        emailMailtoLink: res.notification.emailMailtoLink,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not prepare counselor alert');
+    } finally {
+      setNotifyingLeadId(null);
     }
   };
 
@@ -768,11 +796,11 @@ export function AdminDashboard() {
                     Dispatched {handoffReceipt.leadName} to {handoffReceipt.counselorName}
                   </div>
                   <p className="mt-0.5 text-xs text-emerald-800">
-                    WhatsApp:{' '}
+                    {handoffReceipt.counselorWhatsapp ? `WhatsApp (${handoffReceipt.counselorWhatsapp}): ` : 'WhatsApp: '}
                     {handoffReceipt.whatsappStatus === 'sent'
                       ? 'Auto-sent via webhook'
                       : 'Ready (1-click send below)'}{' '}
-                    · Email:{' '}
+                    · {handoffReceipt.counselorEmail ? `Email (${handoffReceipt.counselorEmail}): ` : 'Email: '}
                     {handoffReceipt.emailStatus === 'sent'
                       ? 'Auto-sent'
                       : 'Ready (1-click email below)'}
@@ -1063,14 +1091,36 @@ export function AdminDashboard() {
                                           })})`
                                         : ''}
                                     </span>
-                                    <Link
-                                      to={`/c/${lead.counselor_token}`}
-                                      target="_blank"
-                                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                                    >
-                                      View Cheat Sheet
-                                      <ExternalLink className="h-3 w-3" />
-                                    </Link>
+                                    {(lead.assigned_counselor_whatsapp || lead.assigned_counselor_email) && (
+                                      <span className="text-[11px] text-slate-500">
+                                        {lead.assigned_counselor_whatsapp}
+                                        {lead.assigned_counselor_whatsapp && lead.assigned_counselor_email ? ' · ' : ''}
+                                        {lead.assigned_counselor_email}
+                                      </span>
+                                    )}
+                                    <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleNotifyAssignedLead(lead)}
+                                        disabled={notifyingLeadId === lead.id}
+                                        className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+                                      >
+                                        {notifyingLeadId === lead.id ? (
+                                          <Loader2 className="h-3 w-3 animate-spin" />
+                                        ) : (
+                                          <MessageSquare className="h-3 w-3" />
+                                        )}
+                                        WhatsApp / Email Counselor
+                                      </button>
+                                      <Link
+                                        to={`/c/${lead.counselor_token}`}
+                                        target="_blank"
+                                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                      >
+                                        View Cheat Sheet
+                                        <ExternalLink className="h-3 w-3" />
+                                      </Link>
+                                    </div>
                                   </div>
                                 )}
                                 <button
