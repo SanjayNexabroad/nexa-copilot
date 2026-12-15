@@ -11,6 +11,7 @@ import {
 import { generateIntakeQr } from '../services/qr.js';
 import { dispatchCounselorHandoff } from '../services/notifier.js';
 import { refreshGlobalVisaRules } from '../services/visaRuleUpdater.js';
+import { subscribeAgencyEvents } from '../services/realtime.js';
 import type {
   Agency,
   AgencyUpsellServices,
@@ -359,6 +360,29 @@ router.get('/qr', async (req: AuthenticatedRequest, res) => {
     console.error('[agency/qr] error:', err);
     res.status(500).json({ error: 'Failed to generate QR code.' });
   }
+});
+
+router.get('/events', (req: AuthenticatedRequest, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  res.write(`: connected\n\n`);
+
+  const unsubscribe = subscribeAgencyEvents(req.agencyId!, (payload) => {
+    res.write(`event: ${payload.type}\ndata: ${JSON.stringify(payload.lead)}\n\n`);
+  });
+
+  const keepalive = setInterval(() => {
+    res.write(`: ping\n\n`);
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(keepalive);
+    unsubscribe();
+  });
 });
 
 router.get('/leads', async (req: AuthenticatedRequest, res) => {

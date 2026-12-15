@@ -149,6 +149,21 @@ export function AdminDashboard() {
 
   const [error, setError] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [liveConnected, setLiveConnected] = useState(false);
+
+  const syncLeadsQuietly = async () => {
+    try {
+      const [overviewRes, leadsRes] = await Promise.all([
+        api.agency.overview(),
+        api.agency.leads(),
+      ]);
+      setLeads(leadsRes.leads);
+      setMonthlyLeads(overviewRes.stats.monthlyLeads ?? overviewRes.stats.totalLeads);
+      setMonthlyQuota(overviewRes.stats.monthlyQuota ?? 500);
+    } catch {
+      // ignore transient background sync failures
+    }
+  };
 
   const loadAll = async () => {
     try {
@@ -195,6 +210,57 @@ export function AdminDashboard() {
   useEffect(() => {
     void loadAll();
   }, []);
+
+  // Instant realtime push via SSE + focus/visibility & 15s background sync fallback
+  useEffect(() => {
+    if (!agency?.id) return;
+
+    const es = new EventSource('/api/agency/events', { withCredentials: true });
+
+    es.onopen = () => {
+      setLiveConnected(true);
+    };
+
+    es.onerror = () => {
+      setLiveConnected(false);
+    };
+
+    es.addEventListener('lead_created', (event) => {
+      try {
+        const newLead = JSON.parse((event as MessageEvent<string>).data) as StudentReportAdminRow;
+        setLeads((prev) => {
+          if (prev.some((row) => row.id === newLead.id)) return prev;
+          setMonthlyLeads((m) => m + 1);
+          return [newLead, ...prev];
+        });
+      } catch {
+        // ignore malformed event payload
+      }
+    });
+
+    const handleVisibleSync = () => {
+      if (document.visibilityState === 'visible') {
+        void syncLeadsQuietly();
+      }
+    };
+
+    window.addEventListener('focus', handleVisibleSync);
+    document.addEventListener('visibilitychange', handleVisibleSync);
+
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncLeadsQuietly();
+      }
+    }, 15000);
+
+    return () => {
+      es.close();
+      setLiveConnected(false);
+      window.removeEventListener('focus', handleVisibleSync);
+      document.removeEventListener('visibilitychange', handleVisibleSync);
+      window.clearInterval(pollTimer);
+    };
+  }, [agency?.id]);
 
   const copyText = async (text: string, key: string) => {
     await navigator.clipboard.writeText(text);
@@ -714,13 +780,29 @@ export function AdminDashboard() {
                     Assign each evaluated student to a counselor—Nexa Copilot hands off and stops here.
                   </p>
                 </div>
-                <button
-                  onClick={() => void loadAll()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Refresh Inbox
-                </button>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                      liveConnected
+                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        liveConnected ? 'animate-pulse bg-emerald-500' : 'bg-slate-400'
+                      }`}
+                    />
+                    {liveConnected ? 'Live Auto-Sync' : 'Syncing...'}
+                  </span>
+                  <button
+                    onClick={() => void loadAll()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Refresh Inbox
+                  </button>
+                </div>
               </div>
 
               {/* 3 Top Summary Cards */}

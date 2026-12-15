@@ -291,7 +291,17 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   assert.equal(cronData.ok, true);
   assert.ok(cronData.updatedCount >= 8);
 
-  // 12. Verify Multi-Country Profile Match ("Not Sure / Open to Suggestions")
+  // 12. Verify Multi-Country Profile Match ("Not Sure / Open to Suggestions") + Live SSE Push
+  const sseAbort = new AbortController();
+  const sseRes = await fetch(`${BASE_URL}/api/agency/events`, {
+    headers: { Cookie: sessionCookie },
+    signal: sseAbort.signal,
+  });
+  assert.equal(sseRes.status, 200);
+  const sseReader = sseRes.body.getReader();
+  const decoder = new TextDecoder();
+  let sseBuffer = '';
+
   const multiIntakeRes = await fetch(`${BASE_URL}/api/public/agency/apex-overseas/intake`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -316,6 +326,17 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   const multiIntakeData = await multiIntakeRes.json();
   assert.ok(multiIntakeData.output_a.encouraging_summary.includes('eligible for'));
   assert.ok(!multiIntakeData.output_a.encouraging_summary.includes('Hertfordshire'));
+
+  // Confirm SSE immediately pushed event: lead_created without manual refresh
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && !sseBuffer.includes('Karthik Rao')) {
+    const { value, done } = await sseReader.read();
+    if (done) break;
+    sseBuffer += decoder.decode(value, { stream: true });
+  }
+  sseAbort.abort();
+  assert.ok(sseBuffer.includes('event: lead_created'));
+  assert.ok(sseBuffer.includes('Karthik Rao'));
 
   const leadsAfterMultiRes = await fetch(`${BASE_URL}/api/agency/leads`, {
     headers: { Cookie: sessionCookie },

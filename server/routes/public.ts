@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import { analyzeStudentIntake } from '../services/analyzer.js';
 import { extractDocumentExcerpt } from '../services/documentParser.js';
+import { publishLeadCreated } from '../services/realtime.js';
 import type {
   AgencyUpsellServices,
   CounselorPrivateReport,
@@ -157,7 +158,7 @@ router.post('/agency/:slug/intake', upload.single('document'), async (req, res) 
     const counselorToken = crypto.randomBytes(24).toString('base64url');
     const reportId = crypto.randomUUID();
 
-    await db.query(
+    const insertedRes = await db.query<{ created_at: string }>(
       `INSERT INTO student_reports (
         id, agency_id, student_token, counselor_token,
         student_name, phone_whatsapp, target_country, target_course_level,
@@ -172,7 +173,8 @@ router.post('/agency/:slug/intake', upload.single('document'), async (req, res) 
         $13, $14, $15, $16,
         $17, $18, $19,
         $20, $21, $22, $23::jsonb, $24::jsonb, 'Unassigned'
-      )`,
+      )
+      RETURNING created_at`,
       [
         reportId,
         agency.id,
@@ -200,6 +202,34 @@ router.post('/agency/:slug/intake', upload.single('document'), async (req, res) 
         JSON.stringify(analysis.output_b),
       ],
     );
+
+    const issues = analysis.output_b.exact_issues || [];
+    const riskSummary =
+      issues.length > 0
+        ? issues
+            .slice(0, 2)
+            .map((i) => i.category)
+            .join(' + ')
+        : 'Clean profile';
+
+    publishLeadCreated(agency.id, {
+      id: reportId,
+      student_name: input.name,
+      phone_whatsapp: input.phone_whatsapp,
+      target_country: input.target_country,
+      target_course_level: input.target_course_level,
+      intake_source: raw.intake_source || 'Web Link',
+      risk_level: analysis.output_b.risk_level,
+      visa_risk_score: Math.round(analysis.output_b.visa_risk_score),
+      risk_summary: riskSummary,
+      status: 'Unassigned',
+      assigned_counselor_id: null,
+      assigned_counselor_name: null,
+      counselor_token: counselorToken,
+      student_token: studentToken,
+      created_at: insertedRes.rows[0]?.created_at || new Date().toISOString(),
+      assigned_at: null,
+    });
 
     // Optional CRM Webhook dispatch (LeadSquared / Zoho / Meritto) — non-blocking
     if (agency.crm_webhook_url) {
