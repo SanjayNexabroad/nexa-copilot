@@ -1,0 +1,135 @@
+import type {
+  Agency,
+  Counselor,
+  CounselorPrivateReport,
+  OutputA,
+  PartnerUniversity,
+  StudentIntakeInput,
+  StudentPublicReport,
+  StudentReportAdminRow,
+  VisaRule,
+} from '../../../shared/types';
+
+async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'include',
+    ...options,
+    headers: {
+      ...(options?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...options?.headers,
+    },
+  });
+
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export const api = {
+  auth: {
+    me: () => request<{ agency: Agency }>('/api/auth/me'),
+    signup: (body: { name: string; slug?: string; email: string; password: string }) =>
+      request<{ agency: Agency }>('/api/auth/signup', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    login: (body: { email: string; password: string }) =>
+      request<{ agency: Agency }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  },
+  agency: {
+    overview: () =>
+      request<{
+        agency: Agency;
+        baseUrl: string;
+        intakeUrl: string;
+        stats: {
+          partnerCount: number;
+          counselorCount: number;
+          totalLeads: number;
+          unassignedLeads: number;
+          assignedLeads: number;
+        };
+      }>('/api/agency/overview'),
+    partners: () => request<{ universities: PartnerUniversity[] }>('/api/agency/partners'),
+    uploadPartners: (file: File) => {
+      const form = new FormData();
+      form.append('file', file);
+      return request<{
+        insertedCount: number;
+        skippedRows: number;
+        universities: PartnerUniversity[];
+      }>('/api/agency/partners/upload', {
+        method: 'POST',
+        body: form,
+      });
+    },
+    counselors: () => request<{ counselors: Counselor[] }>('/api/agency/counselors'),
+    addCounselor: (body: { name: string; whatsapp: string; email: string }) =>
+      request<{ counselor: Counselor }>('/api/agency/counselors', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    deleteCounselor: (id: string) =>
+      request<{ ok: boolean }>(`/api/agency/counselors/${id}`, { method: 'DELETE' }),
+    qr: () =>
+      request<{
+        agencyName: string;
+        agencySlug: string;
+        intakeUrl: string;
+        pngDataUrl: string;
+        svg: string;
+      }>('/api/agency/qr'),
+    leads: () => request<{ leads: StudentReportAdminRow[] }>('/api/agency/leads'),
+    assignLead: (leadId: string, counselorId: string) =>
+      request<{
+        lead: StudentReportAdminRow;
+        counselorReportUrl: string;
+        notification: {
+          whatsappStatus: 'sent' | 'logged_preview' | 'failed';
+          emailStatus: 'sent' | 'logged_preview' | 'failed';
+          whatsappDeepLink: string;
+          messagePreview: string;
+        };
+      }>(`/api/agency/leads/${leadId}/assign`, {
+        method: 'POST',
+        body: JSON.stringify({ counselorId }),
+      }),
+    visaRules: () => request<{ rules: VisaRule[] }>('/api/agency/visa-rules'),
+    refreshVisaRules: () =>
+      request<{ updatedCount: number; source: string; refreshedAt: string; rules: VisaRule[] }>(
+        '/api/agency/visa-rules/refresh',
+        { method: 'POST' },
+      ),
+  },
+  public: {
+    agencyBySlug: (slug: string) =>
+      request<{ agency: { id: string; name: string; slug: string } }>(
+        `/api/public/agency/${encodeURIComponent(slug)}`,
+      ),
+    submitIntake: (slug: string, body: StudentIntakeInput) =>
+      request<{
+        student_token: string;
+        agency_name: string;
+        student_name: string;
+        target_country: string;
+        output_a: OutputA;
+      }>(`/api/public/agency/${encodeURIComponent(slug)}/intake`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    studentReport: (token: string) =>
+      request<{ report: StudentPublicReport }>(
+        `/api/public/student-report/${encodeURIComponent(token)}`,
+      ),
+    counselorReport: (token: string) =>
+      request<{ report: CounselorPrivateReport }>(
+        `/api/public/counselor-report/${encodeURIComponent(token)}`,
+      ),
+  },
+};

@@ -1,0 +1,450 @@
+import { Router, type Request } from 'express';
+import crypto from 'node:crypto';
+import multer from 'multer';
+import { z } from 'zod';
+import { getDb } from '../db/index.js';
+import { requireAgencyAdmin, type AuthenticatedRequest } from '../auth.js';
+import {
+  buildPartnerTemplateWorkbook,
+  parsePartnerUniversitiesBuffer,
+} from '../services/excel.js';
+import { generateIntakeQr } from '../services/qr.js';
+import { dispatchCounselorHandoff } from '../services/notifier.js';
+import { refreshGlobalVisaRules } from '../services/visaRuleUpdater.js';
+import type {
+  Agency,
+  Counselor,
+  PartnerUniversity,
+  RiskLevel,
+  StudentReportAdminRow,
+  VisaRule,
+} from '../../shared/types.js';
+
+const router = Router();
+router.use(requireAgencyAdmin);
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
+
+function resolveBaseUrl(req: Request): string {
+  const configured = process.env.APP_BASE_URL?.trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  const proto = req.get('x-forwarded-proto') || req.protocol || 'http';
+  const host = req.get('host') || 'localhost:3000';
+  return `${proto}://${host}`;
+}
+
+router.get('/overview', async (req: AuthenticatedRequest, res) => {
+  try {
+    const db = await getDb();
+    const agencyId = req.agencyId!;
+
+    const [agencyRes, partnerCountRes, counselorCountRes, leadsCountRes] = await Promise.all([
+      db.query<Agency>('SELECT id, name, slug, email, created_at FROM agencies WHERE id = $1', [
+        agencyId,
+      ]),
+      db.query<{ count: string }>(
+        'SELECT COUNT(*)::text AS count FROM partner_universities WHERE agency_id = $1',
+        [agencyId],
+      ),
+      db.query<{ count: string }>(
+        'SELECT COUNT(*)::text AS count FROM counselors WHERE agency_id = $1',
+        [agencyId],
+      ),
+      db.query<{ total: string; unassigned: string; assigned: string }>(
+        `SELECT
+           COUNT(*)::text AS total,
+           COUNT(*) FILTER (WHERE status = 'Unassigned')::text AS unassigned,
+           COUNT(*) FILTER (WHERE status = 'Assigned')::text AS assigned
+         FROM student_reports WHERE agency_id = $1`,
+        [agencyId],
+      ),
+    ]);
+
+    const agency = agencyRes.rows[0];
+    if (!agency) {
+      res.status(404).json({ error: 'Agency not found.' });
+      return;
+    }
+
+    const baseUrl = resolveBaseUrl(req);
+    res.json({
+      agency,
+      baseUrl,
+      intakeUrl: `${baseUrl}/${agency.slug}`,
+      stats: {
+        partnerCount: Number(partnerCountRes.rows[0]?.count ?? 0),
+        counselorCount: Number(counselorCountRes.rows[0]?.count ?? 0),
+        totalLeads: Number(leadsCountRes.rows[0]?.total ?? 0),
+        unassignedLeads: Number(leadsCountRes.rows[0]?.unassigned ?? 0),
+        assignedLeads: Number(leadsCountRes.rows[0]?.assigned ?? 0),
+      },
+    });
+  } catch (err) {
+    console.error('[agency/overview] error:', err);
+    res.status(500).json({ error: 'Failed to load agency overview.' });
+  }
+});
+
+router.get('/template', (_req, res) => {
+  const buffer = buildPartnerTemplateWorkbook();
+  res.setHeader(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  );
+  res.setHeader(
+    'Content-Disposition',
+    'attachment; filename="Nexa-Copilot-Partner-Universities-Template.xlsx"',
+  );
+  res.send(buffer);
+});
+
+router.get('/partners', async (req: AuthenticatedRequest, res) => {
+  try {
+    const db = await getDb();
+    const result = await db.query<PartnerUniversity>(
+      `SELECT id, agency_id, university_name, country, course_level,
+              min_percentage::float AS min_percentage, max_backlogs,
+              min_english_score, max_study_gap, commission_tier, intake, created_at
+       FROM partner_universities
+       WHERE agency_id = $1
+       ORDER BY country ASC, university_name ASC`,
+      [req.agencyId],
+    );
+    res.json({ universities: result.rows });
+  } catch (err) {
+    console.error('[agency/partners GET] error:', err);
+    res.status(500).json({ error: 'Failed to fetch partner universities.' });
+  }
+});
+
+router.post('/partners/upload', upload.single('file'), async (req: AuthenticatedRequest, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: 'Please upload an Excel (.xlsx / .xls) or CSV file.' });
+      return;
+    }
+
+    const { universities, skippedRows } = parsePartnerUniversitiesBuffer(req.file.buffer);
+    if (universities.length === 0) {
+      res.status(400).json({
+        error:
+          'No valid rows found. Ensure your sheet includes "University Name" and "Country" columns.',
+      });
+      return;
+    }
+
+    const db = await getDb();
+    const agencyId = req.agencyId!;
+
+    const inserted = await db.withTransaction(async (tx) => {
+      await tx.query('DELETE FROM partner_universities WHERE agency_id = $1', [agencyId]);
+
+      const rows: PartnerUniversity[] = [];
+      for (const u of universities) {
+        const resRow = await tx.query<PartnerUniversity>(
+          `INSERT INTO partner_universities (
+            id, agency_id, university_name, country, course_level,
+            min_percentage, max_backlogs, min_english_score, max_study_gap,
+            commission_tier, intake
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          RETURNING id, agency_id, university_name, country, course_level,
+                    min_percentage::float AS min_percentage, max_backlogs,
+                    min_english_score, max_study_gap, commission_tier, intake, created_at`,
+          [
+            crypto.randomUUID(),
+            agencyId,
+            u.university_name,
+            u.country,
+            u.course_level,
+            u.min_percentage,
+            u.max_backlogs,
+            u.min_english_score,
+            u.max_study_gap,
+            u.commission_tier,
+            u.intake,
+          ],
+        );
+        rows.push(resRow.rows[0]);
+      }
+      return rows;
+    });
+
+    res.json({
+      insertedCount: inserted.length,
+      skippedRows,
+      universities: inserted,
+    });
+  } catch (err) {
+    console.error('[agency/partners/upload] error:', err);
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Failed to parse partner university spreadsheet.',
+    });
+  }
+});
+
+const CounselorSchema = z.object({
+  name: z.string().trim().min(2, 'Counselor name is required'),
+  whatsapp: z.string().trim().min(7, 'Valid WhatsApp number is required'),
+  email: z.string().trim().email('Valid email address is required'),
+});
+
+router.get('/counselors', async (req: AuthenticatedRequest, res) => {
+  try {
+    const db = await getDb();
+    const result = await db.query<Counselor>(
+      `SELECT id, agency_id, name, whatsapp, email, created_at
+       FROM counselors
+       WHERE agency_id = $1
+       ORDER BY created_at ASC`,
+      [req.agencyId],
+    );
+    res.json({ counselors: result.rows });
+  } catch (err) {
+    console.error('[agency/counselors GET] error:', err);
+    res.status(500).json({ error: 'Failed to load counselors.' });
+  }
+});
+
+router.post('/counselors', async (req: AuthenticatedRequest, res) => {
+  try {
+    const parsed = CounselorSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid counselor input' });
+      return;
+    }
+
+    const db = await getDb();
+    const inserted = await db.query<Counselor>(
+      `INSERT INTO counselors (id, agency_id, name, whatsapp, email)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, agency_id, name, whatsapp, email, created_at`,
+      [
+        crypto.randomUUID(),
+        req.agencyId,
+        parsed.data.name,
+        parsed.data.whatsapp,
+        parsed.data.email,
+      ],
+    );
+
+    res.status(201).json({ counselor: inserted.rows[0] });
+  } catch (err) {
+    console.error('[agency/counselors POST] error:', err);
+    res.status(500).json({ error: 'Failed to add counselor.' });
+  }
+});
+
+router.delete('/counselors/:id', async (req: AuthenticatedRequest, res) => {
+  try {
+    const db = await getDb();
+    await db.query('DELETE FROM counselors WHERE id = $1 AND agency_id = $2', [
+      req.params.id,
+      req.agencyId,
+    ]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[agency/counselors DELETE] error:', err);
+    res.status(500).json({ error: 'Failed to remove counselor.' });
+  }
+});
+
+router.get('/qr', async (req: AuthenticatedRequest, res) => {
+  try {
+    const db = await getDb();
+    const result = await db.query<{ name: string; slug: string }>(
+      'SELECT name, slug FROM agencies WHERE id = $1 LIMIT 1',
+      [req.agencyId],
+    );
+    const agency = result.rows[0];
+    if (!agency) {
+      res.status(404).json({ error: 'Agency not found.' });
+      return;
+    }
+
+    const baseUrl = resolveBaseUrl(req);
+    const intakeUrl = `${baseUrl}/${agency.slug}`;
+    const qr = await generateIntakeQr(intakeUrl);
+
+    res.json({
+      agencyName: agency.name,
+      agencySlug: agency.slug,
+      intakeUrl,
+      ...qr,
+    });
+  } catch (err) {
+    console.error('[agency/qr] error:', err);
+    res.status(500).json({ error: 'Failed to generate QR code.' });
+  }
+});
+
+router.get('/leads', async (req: AuthenticatedRequest, res) => {
+  try {
+    const db = await getDb();
+    const result = await db.query<StudentReportAdminRow>(
+      `SELECT sr.id,
+              sr.student_name,
+              sr.phone_whatsapp,
+              sr.target_country,
+              sr.risk_level,
+              sr.visa_risk_score,
+              sr.status,
+              sr.assigned_counselor_id,
+              c.name AS assigned_counselor_name,
+              sr.counselor_token,
+              sr.student_token,
+              sr.created_at,
+              sr.assigned_at
+       FROM student_reports sr
+       LEFT JOIN counselors c ON c.id = sr.assigned_counselor_id
+       WHERE sr.agency_id = $1
+       ORDER BY sr.created_at DESC`,
+      [req.agencyId],
+    );
+
+    res.json({ leads: result.rows });
+  } catch (err) {
+    console.error('[agency/leads] error:', err);
+    res.status(500).json({ error: 'Failed to fetch incoming leads.' });
+  }
+});
+
+const AssignSchema = z.object({
+  counselorId: z.string().uuid('Please select a valid counselor'),
+});
+
+router.post('/leads/:id/assign', async (req: AuthenticatedRequest, res) => {
+  try {
+    const parsed = AssignSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid counselor' });
+      return;
+    }
+
+    const db = await getDb();
+    const agencyId = req.agencyId!;
+    const leadId = req.params.id;
+    const { counselorId } = parsed.data;
+
+    const [agencyRes, counselorRes, leadRes] = await Promise.all([
+      db.query<{ name: string }>('SELECT name FROM agencies WHERE id = $1 LIMIT 1', [agencyId]),
+      db.query<Counselor>(
+        'SELECT id, agency_id, name, whatsapp, email, created_at FROM counselors WHERE id = $1 AND agency_id = $2 LIMIT 1',
+        [counselorId, agencyId],
+      ),
+      db.query<{
+        id: string;
+        student_name: string;
+        phone_whatsapp: string;
+        target_country: string;
+        risk_level: RiskLevel;
+        counselor_token: string;
+        status: string;
+      }>(
+        `SELECT id, student_name, phone_whatsapp, target_country, risk_level, counselor_token, status
+         FROM student_reports
+         WHERE id = $1 AND agency_id = $2
+         LIMIT 1`,
+        [leadId, agencyId],
+      ),
+    ]);
+
+    const agency = agencyRes.rows[0];
+    const counselor = counselorRes.rows[0];
+    const lead = leadRes.rows[0];
+
+    if (!agency || !counselor || !lead) {
+      res.status(404).json({ error: 'Lead or counselor not found for your agency.' });
+      return;
+    }
+
+    if (lead.status === 'Assigned') {
+      res.status(409).json({
+        error: 'This lead has already been assigned and handed off (strict system cutoff).',
+      });
+      return;
+    }
+
+    await db.query(
+      `UPDATE student_reports
+       SET status = 'Assigned',
+           assigned_counselor_id = $1,
+           assigned_at = NOW()
+       WHERE id = $2 AND agency_id = $3`,
+      [counselor.id, lead.id, agencyId],
+    );
+
+    const baseUrl = resolveBaseUrl(req);
+    const counselorReportUrl = `${baseUrl}/c/${lead.counselor_token}`;
+
+    const notification = await dispatchCounselorHandoff({
+      agencyName: agency.name,
+      counselor,
+      studentName: lead.student_name,
+      studentPhone: lead.phone_whatsapp,
+      targetCountry: lead.target_country,
+      riskLevel: lead.risk_level,
+      counselorReportUrl,
+    });
+
+    const updatedRes = await db.query<StudentReportAdminRow>(
+      `SELECT sr.id,
+              sr.student_name,
+              sr.phone_whatsapp,
+              sr.target_country,
+              sr.risk_level,
+              sr.visa_risk_score,
+              sr.status,
+              sr.assigned_counselor_id,
+              c.name AS assigned_counselor_name,
+              sr.counselor_token,
+              sr.student_token,
+              sr.created_at,
+              sr.assigned_at
+       FROM student_reports sr
+       LEFT JOIN counselors c ON c.id = sr.assigned_counselor_id
+       WHERE sr.id = $1 LIMIT 1`,
+      [lead.id],
+    );
+
+    res.json({
+      lead: updatedRes.rows[0],
+      counselorReportUrl,
+      notification,
+    });
+  } catch (err) {
+    console.error('[agency/leads/assign] error:', err);
+    res.status(500).json({ error: 'Failed to assign lead to counselor.' });
+  }
+});
+
+router.get('/visa-rules', async (_req, res) => {
+  try {
+    const db = await getDb();
+    const result = await db.query<VisaRule>(
+      'SELECT * FROM global_visa_rules ORDER BY country ASC',
+    );
+    res.json({ rules: result.rows });
+  } catch (err) {
+    console.error('[agency/visa-rules GET] error:', err);
+    res.status(500).json({ error: 'Failed to fetch global visa rules.' });
+  }
+});
+
+router.post('/visa-rules/refresh', async (_req, res) => {
+  try {
+    const db = await getDb();
+    const result = await refreshGlobalVisaRules(db);
+    const rulesRes = await db.query<VisaRule>(
+      'SELECT * FROM global_visa_rules ORDER BY country ASC',
+    );
+    res.json({ ...result, rules: rulesRes.rows });
+  } catch (err) {
+    console.error('[agency/visa-rules/refresh POST] error:', err);
+    res.status(500).json({ error: 'Failed to sync global visa rules.' });
+  }
+});
+
+export default router;

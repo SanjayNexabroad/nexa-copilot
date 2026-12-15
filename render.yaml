@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: nexa-copilot
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: APP_BASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: VISA_RULES_REFRESH_DAYS
+        value: "7"
+      - key: CRON_SECRET
+        generateValue: true
+      - key: WHATSAPP_WEBHOOK_URL
+        sync: false
+      - key: EMAIL_WEBHOOK_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+
+  - type: cron
+    name: nexa-visa-rules-sync
+    runtime: node
+    schedule: "0 3 * * 1"
+    buildCommand: npm install
+    startCommand: node -e "fetch(process.env.APP_BASE_URL + '/api/cron/refresh-visa-rules', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.CRON_SECRET } }).then(r => { if (!r.ok) process.exit(1); console.log('Synced visa rules'); })"
+    envVars:
+      - key: APP_BASE_URL
+        sync: false
+      - key: CRON_SECRET
+        sync: false

@@ -1,0 +1,182 @@
+export type RiskLevel = 'Low' | 'Medium' | 'High';
+export type LeadStatus = 'Unassigned' | 'Assigned';
+
+export interface Agency {
+  id: string;
+  name: string;
+  slug: string;
+  email: string;
+  created_at: string;
+}
+
+export interface Counselor {
+  id: string;
+  agency_id: string;
+  name: string;
+  whatsapp: string;
+  email: string;
+  created_at: string;
+}
+
+export interface PartnerUniversity {
+  id: string;
+  agency_id: string;
+  university_name: string;
+  country: string;
+  course_level: string;
+  min_percentage: number;
+  max_backlogs: number;
+  min_english_score: string;
+  max_study_gap: number;
+  commission_tier: string;
+  intake: string;
+  created_at: string;
+}
+
+export interface VisaRule {
+  country: string;
+  visa_route: string;
+  min_academic_pct: number;
+  max_recommended_gap_years: number;
+  typical_ielts_min: number;
+  typical_pte_min: number;
+  min_annual_budget_usd: number;
+  financial_proof_rule: string;
+  post_study_work_rights: string;
+  part_time_work_limit: string;
+  dependents_policy: string;
+  credibility_interview_triggers: string;
+  key_visa_notes: string;
+  last_updated_at: string;
+  source_summary: string;
+}
+
+export interface StudentIntakeInput {
+  name: string;
+  phone_whatsapp: string;
+  target_country: string;
+  highest_qualification: string;
+  percentage_cgpa: string;
+  year_of_passing: number;
+  backlogs: number;
+  english_status_budget: string;
+}
+
+/**
+ * Output A (Student-Facing):
+ * High-level encouraging readiness summary + minor gap alert + CTA.
+ * Strictly withholds specific university names and exact fixes.
+ */
+export interface OutputA {
+  readiness_badge: string;
+  encouraging_summary: string;
+  minor_gap_alert: string;
+  cta_headline: string;
+  cta_subtext: string;
+}
+
+export interface MatchedUniversity {
+  university_name: string;
+  country: string;
+  course_level: string;
+  commission_tier: string;
+  intake: string;
+  match_confidence: 'Strong Match' | 'Conditional Match' | 'Stretch Match';
+  match_rationale: string;
+  counselor_pitch_angle?: string;
+}
+
+export interface ExactIssue {
+  category: 'Academic' | 'Study Gap' | 'Backlogs' | 'English Proficiency' | 'Financial / Visa';
+  severity: RiskLevel;
+  detail: string;
+  visa_officer_impact?: string;
+}
+
+export interface ExactFixUpsell {
+  action_item: string;
+  required_documents?: string[];
+  upsell_opportunity: string;
+}
+
+export interface ScriptSection {
+  stage: string;
+  key_point_to_highlight: string;
+  exact_script: string;
+}
+
+export interface ObjectionRebuttal {
+  likely_objection: string;
+  expert_rebuttal: string;
+}
+
+export interface CountryVisaBrief {
+  country: string;
+  visa_route: string;
+  financial_proof_rule: string;
+  post_study_work_rights: string;
+  part_time_work_limit: string;
+  dependents_policy: string;
+  credibility_interview_triggers: string;
+  rules_last_updated: string;
+}
+
+/**
+ * Output B (Counselor-Facing):
+ * Detailed expert cheat sheet equipping even a fresher counselor with
+ * visa rules, exact issues, fixes/upsells, matched partner universities,
+ * 3-sentence opening hook, point-by-point counseling script, and objection handling.
+ */
+export interface OutputB {
+  visa_risk_score: number;
+  risk_level: RiskLevel;
+  risk_score_explanation?: string;
+  profile_snapshot: string;
+  country_visa_brief?: CountryVisaBrief;
+  exact_issues: ExactIssue[];
+  exact_fixes_and_upsells: ExactFixUpsell[];
+  matched_partner_universities: MatchedUniversity[];
+  opening_counseling_script: string;
+  point_by_point_script?: ScriptSection[];
+  common_objections_and_rebuttals?: ObjectionRebuttal[];
+}
+
+export interface StudentReportAdminRow {
+  id: string;
+  student_name: string;
+  phone_whatsapp: string;
+  target_country: string;
+  risk_level: RiskLevel;
+  visa_risk_score: number;
+  status: LeadStatus;
+  assigned_counselor_id: string | null;
+  assigned_counselor_name: string | null;
+  counselor_token: string;
+  student_token: string;
+  created_at: string;
+  assigned_at: string | null;
+}
+
+export interface StudentPublicReport {
+  agency_name: string;
+  student_name: string;
+  target_country: string;
+  created_at: string;
+  output_a: OutputA;
+}
+
+export interface CounselorPrivateReport {
+  agency_name: string;
+  student_name: string;
+  phone_whatsapp: string;
+  target_country: string;
+  highest_qualification: string;
+  percentage_cgpa: string;
+  year_of_passing: number;
+  backlogs: number;
+  english_status_budget: string;
+  status: LeadStatus;
+  assigned_counselor_name: string | null;
+  created_at: string;
+  output_b: OutputB;
+}

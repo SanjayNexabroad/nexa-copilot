@@ -1,0 +1,233 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+
+const PORT = 3199;
+const BASE_URL = `http://127.0.0.1:${PORT}`;
+
+async function waitForHealth(timeoutMs = 30000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(`${BASE_URL}/api/health`);
+      if (res.ok) return await res.json();
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error('Server did not become healthy in time');
+}
+
+test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> Cutoff)', async (t) => {
+  const proc = spawn('node', ['dist/server/server/index.js'], {
+    env: {
+      ...process.env,
+      PORT: String(PORT),
+      NODE_ENV: 'test',
+      APP_BASE_URL: BASE_URL,
+      PGLITE_DATA_DIR: 'memory',
+      DATABASE_URL: '',
+      GEMINI_API_KEY: '',
+      OPENAI_API_KEY: '',
+      CRON_SECRET: 'test-cron-secret',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  proc.stderr.on('data', (chunk) => {
+    process.stderr.write(chunk);
+  });
+
+  t.after(() => {
+    proc.kill('SIGTERM');
+  });
+
+  const health = await waitForHealth();
+  assert.equal(health.ok, true);
+
+  // Verify SPA bundle is served on root and agency slug routes
+  const rootHtmlRes = await fetch(`${BASE_URL}/`);
+  assert.equal(rootHtmlRes.status, 200);
+  const rootHtml = await rootHtmlRes.text();
+  assert.ok(rootHtml.includes('<div id="root"></div>'));
+
+  let sessionCookie = '';
+
+  // 1. Agency Admin Signup
+  const signupRes = await fetch(`${BASE_URL}/api/auth/signup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Apex Overseas Education',
+      slug: 'apex-overseas',
+      email: 'admin@apexoverseas.test',
+      password: 'password123',
+    }),
+  });
+  assert.equal(signupRes.status, 201);
+  const setCookie = signupRes.headers.get('set-cookie');
+  assert.ok(setCookie, 'Expected session cookie on signup');
+  sessionCookie = setCookie.split(';')[0];
+  const signupData = await signupRes.json();
+  assert.equal(signupData.agency.slug, 'apex-overseas');
+
+  // 2. Download Partner University Excel Template
+  const tplRes = await fetch(`${BASE_URL}/api/agency/template`, {
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(tplRes.status, 200);
+  const tplBuf = await tplRes.arrayBuffer();
+  assert.ok(tplBuf.byteLength > 1000, 'Template Excel workbook should be non-empty');
+
+  // 3. Upload that Excel workbook as Agency Partner Universities
+  const form = new FormData();
+  form.append(
+    'file',
+    new Blob([tplBuf], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }),
+    'partners.xlsx',
+  );
+  const uploadRes = await fetch(`${BASE_URL}/api/agency/partners/upload`, {
+    method: 'POST',
+    headers: { Cookie: sessionCookie },
+    body: form,
+  });
+  assert.equal(uploadRes.status, 200);
+  const uploadData = await uploadRes.json();
+  assert.equal(uploadData.insertedCount, 4);
+
+  // 4. Add Counselor (Zero Passwords)
+  const counselorRes = await fetch(`${BASE_URL}/api/agency/counselors`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: sessionCookie,
+    },
+    body: JSON.stringify({
+      name: 'Riya Kapoor',
+      whatsapp: '+919876543210',
+      email: 'riya@apexoverseas.test',
+    }),
+  });
+  assert.equal(counselorRes.status, 201);
+  const { counselor } = await counselorRes.json();
+
+  // 5. Generate Agency QR Kit
+  const qrRes = await fetch(`${BASE_URL}/api/agency/qr`, {
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(qrRes.status, 200);
+  const qrData = await qrRes.json();
+  assert.equal(qrData.intakeUrl, `${BASE_URL}/apex-overseas`);
+  assert.ok(qrData.pngDataUrl.startsWith('data:image/png;base64,'));
+
+  // 6. Student Zero-Login 8-Field Intake Submission
+  const intakeRes = await fetch(`${BASE_URL}/api/public/agency/apex-overseas/intake`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Aarav Mehta',
+      phone_whatsapp: '+919811122233',
+      target_country: 'UK',
+      highest_qualification: "Bachelor's Degree",
+      percentage_cgpa: '68%',
+      year_of_passing: 2023,
+      backlogs: 2,
+      english_status_budget: 'IELTS 6.5 | Budget 24L INR',
+    }),
+  });
+  assert.equal(intakeRes.status, 201);
+  const intakeData = await intakeRes.json();
+  assert.ok(intakeData.student_token);
+  assert.equal(intakeData.counselor_token, undefined, 'Must never expose counselor_token to student');
+  assert.equal(intakeData.output_b, undefined, 'Must never expose output_b to student');
+  assert.ok(intakeData.output_a.encouraging_summary.includes('Aarav Mehta'));
+  assert.ok(
+    !intakeData.output_a.encouraging_summary.includes('Hertfordshire'),
+    'Output A must withhold specific partner university names',
+  );
+
+  // 7. Student Private Report URL (/s/:token)
+  const studentReportRes = await fetch(
+    `${BASE_URL}/api/public/student-report/${intakeData.student_token}`,
+  );
+  assert.equal(studentReportRes.status, 200);
+  const studentReportData = await studentReportRes.json();
+  assert.equal(studentReportData.report.output_b, undefined);
+
+  // 8. Admin Leads Table & 1-Click Assignment Cutoff
+  const leadsRes = await fetch(`${BASE_URL}/api/agency/leads`, {
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(leadsRes.status, 200);
+  const { leads } = await leadsRes.json();
+  assert.equal(leads.length, 1);
+  assert.equal(leads[0].status, 'Unassigned');
+
+  const assignRes = await fetch(`${BASE_URL}/api/agency/leads/${leads[0].id}/assign`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: sessionCookie,
+    },
+    body: JSON.stringify({ counselorId: counselor.id }),
+  });
+  assert.equal(assignRes.status, 200);
+  const assignData = await assignRes.json();
+  assert.equal(assignData.lead.status, 'Assigned');
+  assert.equal(assignData.lead.assigned_counselor_name, 'Riya Kapoor');
+  assert.ok(assignData.counselorReportUrl.includes('/c/'));
+
+  // 9. Verify Strict Cutoff (cannot re-assign an already assigned lead)
+  const reAssignRes = await fetch(`${BASE_URL}/api/agency/leads/${leads[0].id}/assign`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: sessionCookie,
+    },
+    body: JSON.stringify({ counselorId: counselor.id }),
+  });
+  assert.equal(reAssignRes.status, 409);
+
+  // 10. Verify Counselor Private Cheat Sheet (Detailed Expert Output B)
+  const counselorReportRes = await fetch(
+    `${BASE_URL}/api/public/counselor-report/${leads[0].counselor_token}`,
+  );
+  assert.equal(counselorReportRes.status, 200);
+  const { report } = await counselorReportRes.json();
+  assert.equal(report.student_name, 'Aarav Mehta');
+  assert.ok(typeof report.output_b.visa_risk_score === 'number');
+  assert.ok(report.output_b.risk_score_explanation);
+  assert.ok(report.output_b.country_visa_brief);
+  assert.equal(report.output_b.country_visa_brief.country, 'UK');
+  assert.ok(report.output_b.country_visa_brief.financial_proof_rule.includes('28'));
+  assert.ok(report.output_b.matched_partner_universities.length > 0);
+  assert.ok(report.output_b.matched_partner_universities[0].counselor_pitch_angle);
+  assert.ok(report.output_b.opening_counseling_script.length > 20);
+  assert.ok(report.output_b.point_by_point_script.length >= 5);
+  assert.ok(report.output_b.common_objections_and_rebuttals.length >= 3);
+
+  // 11. Verify Country Visa Rules & Cron Refresh Endpoint
+  const rulesRes = await fetch(`${BASE_URL}/api/agency/visa-rules`, {
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(rulesRes.status, 200);
+  const rulesData = await rulesRes.json();
+  assert.ok(rulesData.rules.length >= 7);
+
+  const unauthCronRes = await fetch(`${BASE_URL}/api/cron/refresh-visa-rules`, {
+    method: 'POST',
+  });
+  assert.equal(unauthCronRes.status, 401);
+
+  const authCronRes = await fetch(`${BASE_URL}/api/cron/refresh-visa-rules`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer test-cron-secret' },
+  });
+  assert.equal(authCronRes.status, 200);
+  const cronData = await authCronRes.json();
+  assert.equal(cronData.ok, true);
+  assert.ok(cronData.updatedCount >= 7);
+});
