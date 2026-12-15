@@ -22,8 +22,11 @@ const OutputASchema = z.object({
 
 const OutputBSchema = z.object({
   visa_risk_score: z.number().min(0).max(100),
+  readiness_score: z.number().min(0).max(100).optional(),
   risk_level: z.enum(['Low', 'Medium', 'High']),
   risk_score_explanation: z.string().min(1),
+  budget_math_summary: z.string().optional(),
+  no_match_guidance: z.string().optional(),
   profile_snapshot: z.string().min(1),
   multi_country_comparison: z
     .object({
@@ -165,6 +168,126 @@ function parseEnglishDetails(raw: string): {
   return { hasScore: ieltsEq > 0, ieltsEq, isMoi };
 }
 
+function detectAcademicLevelInfo(qualification: string, targetCourse: string): {
+  isHighSchoolOr12th: boolean;
+  wantsPostgrad: boolean;
+  impossibleProgression: boolean;
+  eligibleLevel: 'Bachelors' | 'Masters';
+} {
+  const q = qualification.toLowerCase();
+  const c = targetCourse.toLowerCase();
+
+  const hasGradDegree =
+    q.includes('b.tech') ||
+    q.includes('btech') ||
+    q.includes('b.e') ||
+    q.includes('b.com') ||
+    q.includes('bcom') ||
+    q.includes('b.sc') ||
+    q.includes('bsc') ||
+    q.includes('bba') ||
+    q.includes('bca') ||
+    q.includes('bachelor') ||
+    q.includes('master') ||
+    q.includes('m.tech') ||
+    q.includes('mba') ||
+    q.includes('mca');
+
+  const isHighSchoolOr12th =
+    !hasGradDegree &&
+    (q.includes('12th') ||
+      q.includes('12 ') ||
+      q.includes('intermediate') ||
+      q.includes('hsc') ||
+      q.includes('puc') ||
+      q.includes('high school') ||
+      q.includes('mpc') ||
+      q.includes('bipc') ||
+      q.includes('mec') ||
+      q.includes('cec') ||
+      q.includes('diploma'));
+
+  const wantsPostgrad =
+    c.includes('master') ||
+    c.includes('msc') ||
+    c.includes('m.sc') ||
+    c.includes('ms ') ||
+    c.startsWith('ms') ||
+    c.includes('mba') ||
+    c.includes('m.tech') ||
+    c.includes('pg ');
+
+  const impossibleProgression = isHighSchoolOr12th && wantsPostgrad;
+  return {
+    isHighSchoolOr12th,
+    wantsPostgrad,
+    impossibleProgression,
+    eligibleLevel: isHighSchoolOr12th ? 'Bachelors' : 'Masters',
+  };
+}
+
+function detectTargetStreamCategory(targetCourse: string): 'tech' | 'business' | 'health' | 'general' {
+  const c = targetCourse.toLowerCase();
+  if (
+    c.includes('data science') ||
+    c.includes('computer') ||
+    c.includes(' cs') ||
+    c.includes('/ cs') ||
+    c.includes('software') ||
+    c.includes('ai') ||
+    c.includes('it') ||
+    c.includes('engineering') ||
+    c.includes('cyber')
+  ) {
+    return 'tech';
+  }
+  if (
+    c.includes('mba') ||
+    c.includes('business') ||
+    c.includes('management') ||
+    c.includes('finance') ||
+    c.includes('marketing') ||
+    c.includes('accounting')
+  ) {
+    return 'business';
+  }
+  if (c.includes('nursing') || c.includes('health') || c.includes('pharma') || c.includes('bio')) {
+    return 'health';
+  }
+  return 'general';
+}
+
+function isUniversityStreamCompatible(u: PartnerUniversity, targetStream: 'tech' | 'business' | 'health' | 'general'): boolean {
+  if (targetStream === 'general') return true;
+  const streams = (u.key_streams || 'All Streams').toLowerCase();
+  if (streams.includes('all')) return true;
+
+  if (targetStream === 'tech') {
+    return (
+      streams.includes('it') ||
+      streams.includes('cs') ||
+      streams.includes('computer') ||
+      streams.includes('data') ||
+      streams.includes('eng') ||
+      streams.includes('tech') ||
+      streams.includes('stem')
+    );
+  }
+  if (targetStream === 'business') {
+    return (
+      streams.includes('business') ||
+      streams.includes('mba') ||
+      streams.includes('management') ||
+      streams.includes('finance') ||
+      streams.includes('commerce')
+    );
+  }
+  if (targetStream === 'health') {
+    return streams.includes('health') || streams.includes('nursing') || streams.includes('bio') || streams.includes('med');
+  }
+  return true;
+}
+
 function detectStreamMismatch(qualification: string, targetCourse: string): {
   mismatch: boolean;
   reason: string;
@@ -259,11 +382,16 @@ function detectUnexplainedGap(studyGap: number, gapActivity: string): {
 
 function detectBudgetConstraints(budgetFunding: string): {
   needsLoan: boolean;
+  isSelfFunded: boolean;
   tightBudget: boolean;
 } {
   const lower = budgetFunding.toLowerCase();
+  const needsLoan = lower.includes('loan');
+  const isSelfFunded =
+    !needsLoan && (lower.includes('self') || lower.includes('savings') || lower.includes('family'));
   return {
-    needsLoan: lower.includes('loan'),
+    needsLoan,
+    isSelfFunded,
     tightBudget: lower.includes('under') || lower.includes('15l') || lower.includes('15-25') || lower.includes('15–25'),
   };
 }
@@ -296,7 +424,71 @@ function estimateTuitionLakhs(rawTuition: string): number | null {
   if (lower.includes('cad')) return (amt * 62) / 100000;
   if (lower.includes('aud')) return (amt * 56) / 100000;
   if (lower.includes('€') || lower.includes('eur')) return (amt * 92) / 100000;
-  return (amt * 84) / 100000; // USD default
+  return (amt * 84) / 100000;
+}
+
+function getCountryLivingLakhs(country: string): { livingLakhs: number; defaultTuitionLakhs: number; label: string } {
+  switch (country.toLowerCase()) {
+    case 'canada':
+      return { livingLakhs: 12.8, defaultTuitionLakhs: 13.0, label: 'CAD 20,635 GIC/living' };
+    case 'australia':
+      return { livingLakhs: 16.6, defaultTuitionLakhs: 17.9, label: 'AUD 29,710 living cost' };
+    case 'uk':
+      return { livingLakhs: 11.0, defaultTuitionLakhs: 17.5, label: '9-mo UKVI maintenance (£10,224)' };
+    case 'usa':
+      return { livingLakhs: 11.5, defaultTuitionLakhs: 20.0, label: '1-yr I-20 living expense' };
+    case 'germany':
+      return { livingLakhs: 11.0, defaultTuitionLakhs: 8.5, label: 'EUR 11,904 Blocked Account' };
+    case 'ireland':
+      return { livingLakhs: 9.2, defaultTuitionLakhs: 13.0, label: 'EUR 10,000 living proof' };
+    case 'france':
+      return { livingLakhs: 6.8, defaultTuitionLakhs: 10.0, label: 'EUR 7,380 living proof' };
+    case 'new zealand':
+      return { livingLakhs: 10.2, defaultTuitionLakhs: 15.0, label: 'NZD 20,000 living / FTS' };
+    default:
+      return { livingLakhs: 10.0, defaultTuitionLakhs: 14.0, label: '1-yr living expenses' };
+  }
+}
+
+function computeBudgetAnalysis(
+  country: string,
+  budgetMaxLakhs: number,
+  topCountryPartner: PartnerUniversity | undefined,
+): {
+  tuitionLakhs: number;
+  livingLakhs: number;
+  totalRequiredLakhs: number;
+  shortfallLakhs: number;
+  summary: string;
+} {
+  const base = getCountryLivingLakhs(country);
+  const partnerTuition = topCountryPartner
+    ? estimateTuitionLakhs(topCountryPartner.annual_tuition_fee)
+    : null;
+  const tuitionLakhs = partnerTuition ?? base.defaultTuitionLakhs;
+  const totalRequiredLakhs = Number((tuitionLakhs + base.livingLakhs).toFixed(1));
+  const shortfallLakhs = Math.max(0, Math.ceil(totalRequiredLakhs - budgetMaxLakhs));
+
+  const summary =
+    shortfallLakhs > 0
+      ? `Budget Shortfall of ~₹${shortfallLakhs}L for ${country}: 1st-year Tuition (~₹${Math.round(
+          tuitionLakhs,
+        )}L) + ${base.label} (~₹${Math.round(base.livingLakhs)}L) = ~₹${Math.round(
+          totalRequiredLakhs,
+        )}L required vs student's ₹${budgetMaxLakhs}L max budget.`
+      : `${country} total 1st-year outlay (~₹${Math.round(
+          totalRequiredLakhs,
+        )}L: Tuition ~₹${Math.round(tuitionLakhs)}L + ${base.label} ~₹${Math.round(
+          base.livingLakhs,
+        )}L) fits within the student's ₹${budgetMaxLakhs}L budget.`;
+
+  return {
+    tuitionLakhs,
+    livingLakhs: base.livingLakhs,
+    totalRequiredLakhs,
+    shortfallLakhs,
+    summary,
+  };
 }
 
 function extractCommissionScore(tier: string): number {
@@ -317,12 +509,27 @@ function scoreSingleUniversity(
   streamCheck: ReturnType<typeof detectStreamMismatch>,
   budgetCheck: ReturnType<typeof detectBudgetConstraints>,
   budgetLakhs: number,
-  targetLevelLower: string,
-): PartnerUniversity & {
+  eligibleLevel: 'Bachelors' | 'Masters',
+  targetStream: 'tech' | 'business' | 'health' | 'general',
+): (PartnerUniversity & {
   score: number;
   confidence: 'Strong Match' | 'Conditional Match' | 'Stretch Match';
   rationale: string;
-} {
+}) | null {
+  const uLevelLower = u.course_level.toLowerCase();
+  const isUniMasters = uLevelLower.includes('master') || uLevelLower.includes('mba') || uLevelLower.includes('pg');
+  const isUniBachelors = uLevelLower.includes('bachelor') || uLevelLower.includes('ug') || uLevelLower.includes('diploma');
+
+  // Strict Academic Level Guardrail: never pitch Masters to a 12th grade student
+  if (eligibleLevel === 'Bachelors' && isUniMasters && !isUniBachelors) {
+    return null;
+  }
+
+  // Strict Stream Guardrail: never pitch MBA/Business-only to a CS/Data Science student
+  if (!isUniversityStreamCompatible(u, targetStream)) {
+    return null;
+  }
+
   let score = 100;
   const notes: string[] = [];
 
@@ -375,13 +582,6 @@ function scoreSingleUniversity(
     if (nonRelLower === 'no') {
       score -= 25;
       notes.push('Strict relevant-background requirement');
-    } else if (
-      nonRelLower.includes('business only') &&
-      !targetLevelLower.includes('mba') &&
-      !targetLevelLower.includes('business')
-    ) {
-      score -= 18;
-      notes.push(`Non-relevant background limited (${u.non_relevant_bg_ok})`);
     } else if (nonRelLower.startsWith('yes')) {
       score += 4;
       notes.push(`Accepts non-relevant bg (${u.non_relevant_bg_ok})`);
@@ -392,22 +592,18 @@ function scoreSingleUniversity(
   if (tuitionLakhs !== null) {
     if (tuitionLakhs <= budgetLakhs) {
       score += 6;
-      notes.push(`Fits ~₹${budgetLakhs}L budget (${u.annual_tuition_fee})`);
+      notes.push(`Tuition ${u.annual_tuition_fee} (~₹${Math.round(tuitionLakhs)}L) fits ₹${budgetLakhs}L cap`);
     } else {
       score -= 18;
-      notes.push(`Tuition (${u.annual_tuition_fee}) stretches ~₹${budgetLakhs}L budget`);
+      notes.push(`Tuition ${u.annual_tuition_fee} (~₹${Math.round(tuitionLakhs)}L) exceeds ₹${budgetLakhs}L`);
     }
   } else if (budgetCheck.needsLoan && u.initial_deposit) {
     notes.push(`Tuition ${u.annual_tuition_fee || 'N/A'} · Deposit ${u.initial_deposit}`);
   }
 
-  if (targetLevelLower.includes('master') || targetLevelLower.includes('mba') || targetLevelLower.includes('ms')) {
-    if (u.course_level.toLowerCase().includes('master')) score += 5;
-  } else if (targetLevelLower.includes('bachelor') || targetLevelLower.includes('ug')) {
-    if (u.course_level.toLowerCase().includes('bachelor')) score += 5;
-  }
+  if (eligibleLevel === 'Masters' && isUniMasters) score += 5;
+  if (eligibleLevel === 'Bachelors' && isUniBachelors) score += 5;
 
-  // Commission weighting (ORDER BY commission_tier DESC effect)
   score += Math.round(extractCommissionScore(u.commission_tier) / 2);
 
   const confidence: 'Strong Match' | 'Conditional Match' | 'Stretch Match' =
@@ -421,17 +617,14 @@ function scoreSingleUniversity(
   };
 }
 
+type ScoredPartner = NonNullable<ReturnType<typeof scoreSingleUniversity>>;
+
 interface MultiCountryEvaluation {
   isOpenToSuggestions: boolean;
   effectiveCountry: string;
   eligibleCountries: string[];
-  topPartners: Array<
-    PartnerUniversity & {
-      score: number;
-      confidence: 'Strong Match' | 'Conditional Match' | 'Stretch Match';
-      rationale: string;
-    }
-  >;
+  topPartners: ScoredPartner[];
+  noMatchGuidance?: string;
   comparison?: MultiCountryComparison;
 }
 
@@ -449,18 +642,15 @@ function evaluateCountryAndPartners(
   const studyGap = Math.max(0, currentYear - input.year_of_passing);
   const pct = parsePercentageEquivalent(input.percentage_cgpa);
   const english = parseEnglishDetails(input.english_status || input.english_status_budget);
+  const levelInfo = detectAcademicLevelInfo(input.highest_qualification, input.target_course_level);
+  const targetStream = detectTargetStreamCategory(input.target_course_level);
   const streamCheck = detectStreamMismatch(input.highest_qualification, input.target_course_level);
   const budgetCheck = detectBudgetConstraints(input.budget_funding || input.english_status_budget);
   const budgetLakhs = parseBudgetLakhs(input.budget_funding || input.english_status_budget);
-  const targetLevelLower = (input.target_course_level || '').toLowerCase();
   const hasRefusal = detectPriorRefusal(input.prior_visa_refusal || 'No');
 
-  if (!isOpen) {
-    const countryMatches = partners.filter(
-      (u) => u.country.toLowerCase() === input.target_country.trim().toLowerCase(),
-    );
-    const pool = countryMatches.length > 0 ? countryMatches : partners;
-    const scored = pool.map((u) =>
+  const allCompatible = partners
+    .map((u) =>
       scoreSingleUniversity(
         u,
         input,
@@ -470,42 +660,60 @@ function evaluateCountryAndPartners(
         streamCheck,
         budgetCheck,
         budgetLakhs,
-        targetLevelLower,
+        levelInfo.eligibleLevel,
+        targetStream,
       ),
+    )
+    .filter((x): x is ScoredPartner => x !== null);
+
+  if (!isOpen) {
+    const countryCompatible = allCompatible.filter(
+      (u) => u.country.toLowerCase() === input.target_country.trim().toLowerCase(),
     );
-    scored.sort((a, b) => b.score - a.score || extractCommissionScore(b.commission_tier) - extractCommissionScore(a.commission_tier));
+    countryCompatible.sort(
+      (a, b) =>
+        b.score - a.score ||
+        extractCommissionScore(b.commission_tier) - extractCommissionScore(a.commission_tier),
+    );
+
+    if (countryCompatible.length > 0) {
+      return {
+        isOpenToSuggestions: false,
+        effectiveCountry: input.target_country,
+        eligibleCountries: [input.target_country],
+        topPartners: countryCompatible.slice(0, 5),
+      };
+    }
+
+    // No compatible university in the chosen country! Pivot honestly instead of matching wrong stream/level.
+    const altPivots = [...allCompatible].sort((a, b) => b.score - a.score).slice(0, 3);
+    const altCountries = Array.from(new Set(altPivots.map((u) => `${u.university_name} (${u.country} · ${u.course_level})`)));
+    const noMatchGuidance =
+      partners.length === 0
+        ? `No partner universities have been uploaded yet in your agency Excel sheet.`
+        : `No direct ${levelInfo.eligibleLevel} partner university for "${input.target_course_level || 'this stream'}" matched in ${input.target_country} in your Excel sheet.${
+            altCountries.length > 0
+              ? ` Pivot the student to compatible partners in other countries: ${altCountries.join(', ')}.`
+              : ` Ask your agency owner to add ${levelInfo.eligibleLevel} ${targetStream.toUpperCase()} partners for ${input.target_country}, or pitch a compatible pathway.`
+          }`;
+
     return {
       isOpenToSuggestions: false,
       effectiveCountry: input.target_country,
       eligibleCountries: [input.target_country],
-      topPartners: scored.slice(0, 5),
+      topPartners: [],
+      noMatchGuidance,
     };
   }
 
-  // Multi-Country Evaluation across ALL uploaded partner universities + 8 global visa rules
-  const allScored = partners.map((u) =>
-    scoreSingleUniversity(
-      u,
-      input,
-      pct,
-      studyGap,
-      english,
-      streamCheck,
-      budgetCheck,
-      budgetLakhs,
-      targetLevelLower,
-    ),
-  );
-
-  // Group scored partners by country
-  const byCountry = new Map<string, typeof allScored>();
-  for (const item of allScored) {
+  // Multi-Country Evaluation
+  const byCountry = new Map<string, ScoredPartner[]>();
+  for (const item of allCompatible) {
     const arr = byCountry.get(item.country) || [];
     arr.push(item);
     byCountry.set(item.country, arr);
   }
 
-  // Rank every country present in global_visa_rules or agency's partner sheet
   const candidateCountryNames = Array.from(
     new Set([...Array.from(byCountry.keys()), ...allRules.map((r) => r.country)]),
   );
@@ -517,10 +725,19 @@ function evaluateCountryAndPartners(
         extractCommissionScore(b.commission_tier) - extractCommissionScore(a.commission_tier),
     );
     const rule = allRules.find((r) => r.country.toLowerCase() === country.toLowerCase()) || null;
+    const budgetEval = computeBudgetAnalysis(country, budgetLakhs, unis[0]);
 
-    let countryScore = unis.length > 0 ? unis[0].score + 15 : 62;
+    let countryScore = unis.length > 0 ? unis[0].score + 15 : 58;
     const reasons: string[] = [];
     const watchOuts: string[] = [];
+
+    if (budgetEval.shortfallLakhs > 0) {
+      countryScore -= Math.min(25, budgetEval.shortfallLakhs * 2);
+      watchOuts.push(`~₹${budgetEval.shortfallLakhs}L budget shortfall`);
+    } else {
+      countryScore += 10;
+      reasons.push(`Total 1st-year cost (~₹${Math.round(budgetEval.totalRequiredLakhs)}L) fits ₹${budgetLakhs}L budget`);
+    }
 
     if (rule) {
       if (pct >= Number(rule.min_academic_pct)) {
@@ -535,7 +752,7 @@ function evaluateCountryAndPartners(
         reasons.push(`${studyGap}y gap fits ${rule.max_recommended_gap_years}y visa norm`);
       } else {
         countryScore -= 22;
-        watchOuts.push(`${studyGap}y gap exceeds ${rule.max_recommended_gap_years}y recommended limit`);
+        watchOuts.push(`${studyGap}y gap exceeds ${rule.max_recommended_gap_years}y limit`);
       }
 
       if (input.backlogs >= 6 && ['canada', 'australia'].includes(country.toLowerCase())) {
@@ -550,30 +767,16 @@ function evaluateCountryAndPartners(
         countryScore += 10;
         reasons.push('Strong alternative pathway after prior visa refusal');
       }
-
-      if (budgetLakhs <= 25 && ['uk', 'germany', 'france', 'ireland'].includes(country.toLowerCase())) {
-        countryScore += 8;
-        reasons.push(`Fits ~₹${budgetLakhs}L budget (1-yr Masters / lower living proof)`);
-      }
     }
 
     if (unis.length > 0) {
-      reasons.unshift(
-        `${unis.length} partner option(s) up to ${unis[0].commission_tier} (e.g. max ${unis[0].max_backlogs} backlogs)`,
-      );
+      reasons.unshift(`${unis.length} compatible ${levelInfo.eligibleLevel} partner(s) up to ${unis[0].commission_tier}`);
       countryScore += Math.round(extractCommissionScore(unis[0].commission_tier) / 3);
     } else {
       countryScore -= 20;
     }
 
-    return {
-      country,
-      countryScore,
-      unis,
-      rule,
-      reasons,
-      watchOuts,
-    };
+    return { country, countryScore, unis, rule, reasons, watchOuts };
   });
 
   countryRankings.sort((a, b) => b.countryScore - a.countryScore);
@@ -582,19 +785,14 @@ function evaluateCountryAndPartners(
   const best = topCountries[0];
   const backup = topCountries[1] || topCountries[0];
 
-  // Pull top 2 matching partner universities from the top 2-3 eligible countries
-  const multiTopPartners: typeof allScored = [];
+  const multiTopPartners: ScoredPartner[] = [];
   for (const c of topCountries) {
     for (const u of c.unis.slice(0, 2)) {
       multiTopPartners.push(u);
     }
   }
   const finalPartners =
-    multiTopPartners.length > 0
-      ? multiTopPartners.slice(0, 6)
-      : allScored
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 5);
+    multiTopPartners.length > 0 ? multiTopPartners.slice(0, 6) : allCompatible.slice(0, 5);
 
   const countriesEvaluated: CountryRecommendation[] = topCountries.map((c, idx) => ({
     rank: idx + 1,
@@ -606,29 +804,25 @@ function evaluateCountryAndPartners(
           ? 'Strong Conditional Fit'
           : 'Backup / Conditional',
     why_it_fits:
-      c.reasons.join(' · ') || `Matches academic profile and ${input.target_course_level || 'degree'} goals.`,
+      c.reasons.join(' · ') || `Matches academic profile and ${levelInfo.eligibleLevel} goals.`,
     watch_out: c.watchOuts[0],
   }));
 
   const bestReason =
     best.reasons.join(' · ') ||
-    `Highest combined visa approval safety, budget alignment, and partner commission tier.`;
+    `Highest combined visa approval safety, budget fit, and partner commission tier.`;
   const backupReason =
     backup.country !== best.country
       ? `${backup.reasons.join(' · ') || 'Solid backup option'}${
-          !english.hasScore ? ` (if student targets IELTS ${backup.rule?.typical_ielts_min ?? 6.5})` : ''
+          !english.hasScore ? ` (target IELTS ${backup.rule?.typical_ielts_min ?? 6.5})` : ''
         }`
       : 'Consider adding partner universities from a second country in your Excel sheet.';
 
-  const countryPitchScript = `Since you are open to destinations and want to keep your budget around ${
-    input.budget_funding || `₹${budgetLakhs}L`
-  } without risking a visa refusal${studyGap >= 2 ? ` over your ${studyGap}-year gap` : ''}${
-    input.backlogs >= 5 ? ` or ${input.backlogs_label || input.backlogs} backlogs` : ''
-  }, ${best.country} is currently your strongest #1 option because ${bestReason.toLowerCase()}. As a #2 backup, ${
+  const countryPitchScript = `Hi ${input.name}, since you're open on destinations and want to keep your total budget within ₹${budgetLakhs}L${
+    studyGap >= 2 ? ` without risking a visa hurdle on your ${studyGap}-year gap` : ''
+  }, ${best.country} is currently your strongest #1 fit because ${bestReason.toLowerCase()}. As a #2 backup, ${
     backup.country
-  } is also viable if we align your English score and documentation timeline cleanly. Let's review your top shortlisted partner options in ${
-    best.country
-  } first so we can lock the highest-approval offer right away.`;
+  } also works cleanly if we align your documents and timelines early. Let's look at your ${best.country} partner options first so your family gets the best ROI without stretching funds.`;
 
   return {
     isOpenToSuggestions: true,
@@ -644,6 +838,12 @@ function evaluateCountryAndPartners(
       country_pitch_script: countryPitchScript,
     },
   };
+}
+
+function calibrateRiskLevel(score: number): RiskLevel {
+  if (score >= 60) return 'High';
+  if (score >= 35) return 'Medium';
+  return 'Low';
 }
 
 function buildCountryVisaBrief(
@@ -695,18 +895,21 @@ function buildDeterministicAnalysis(
   visaRule: VisaRule | null,
   partners: PartnerUniversity[],
 ): { output_a: OutputA; output_b: OutputB } {
-  const { effectiveCountry, isOpenToSuggestions, eligibleCountries, topPartners: topMatches, comparison } =
+  const { effectiveCountry, isOpenToSuggestions, eligibleCountries, topPartners: topMatches, noMatchGuidance, comparison } =
     multiEval;
   const currentYear = new Date().getFullYear();
   const studyGap = Math.max(0, currentYear - input.year_of_passing);
   const pct = parsePercentageEquivalent(input.percentage_cgpa);
   const english = parseEnglishDetails(input.english_status || input.english_status_budget);
+  const levelInfo = detectAcademicLevelInfo(input.highest_qualification, input.target_course_level);
   const gapCheck = detectUnexplainedGap(studyGap, input.gap_activity || '');
   const streamCheck = detectStreamMismatch(input.highest_qualification, input.target_course_level);
   const budgetCheck = detectBudgetConstraints(input.budget_funding || input.english_status_budget);
+  const budgetLakhs = parseBudgetLakhs(input.budget_funding || input.english_status_budget);
+  const budgetEval = computeBudgetAnalysis(effectiveCountry, budgetLakhs, topMatches[0]);
   const hasRefusal = detectPriorRefusal(input.prior_visa_refusal || 'No');
 
-  let riskScore = 15;
+  let riskScore = 12;
   const riskFactors: string[] = [];
   const issues: OutputB['exact_issues'] = [];
   const fixes: OutputB['exact_fixes_and_upsells'] = [];
@@ -716,81 +919,96 @@ function buildDeterministicAnalysis(
   const maxCountryGap = visaRule ? visaRule.max_recommended_gap_years : 4;
   const minIelts = visaRule ? Number(visaRule.typical_ielts_min) : 6.0;
 
+  // 1. Impossible Academic Progression (e.g. 12th Grade -> Master's/MBA)
+  if (levelInfo.impossibleProgression) {
+    riskScore += 30;
+    riskFactors.push('+30 impossible progression (12th → Master’s)');
+    issues.push({
+      category: 'Academic',
+      severity: 'High',
+      detail: `Student selected "${input.target_course_level}" with "${input.highest_qualification}". A 3- or 4-year Bachelor's degree is mandatory before applying for any Master's/MBA abroad.`,
+      visa_officer_impact:
+        'Impossible admission progression—counselor must redirect the student to Bachelor’s / UG Diploma programs immediately.',
+    });
+    fixes.push({
+      action_item: `Educate student & parents politely that after 12th grade, the direct pathway is a Bachelor's degree (3–4 yrs) or Foundation + Bachelor's.`,
+      required_documents: ['10th & 12th marksheets', 'Passport copy'],
+      upsell_opportunity: upsellServices.sop_visa_docs
+        ? 'Agency UG Application & SOP Guidance'
+        : 'Redirect to Bachelor’s / UG Admission Pathway',
+    });
+    seniorAlerts.push({
+      trigger: `Impossible Progression: ${input.highest_qualification} → ${input.target_course_level}`,
+      fresher_mistake: 'Quotes Master’s universities or misses that 12th-pass students cannot enter a Master’s/MBA.',
+      senior_counselor_move:
+        `"${input.name}, since you have completed ${input.highest_qualification}, universities abroad require a Bachelor's degree before a Master's—so let's shortlist top Bachelor's programs in your field so you graduate cleanly with full post-study work rights."`,
+    });
+  }
+
   if (pct < minCountryPct) {
-    riskScore += 22;
-    riskFactors.push(`+22 academic below ${minCountryPct}%`);
+    riskScore += 20;
+    riskFactors.push(`+20 academic below ${minCountryPct}%`);
     issues.push({
       category: 'Academic',
       severity: 'High',
       detail: `Academic score (~${pct}% from "${input.percentage_cgpa}") is below the typical ${minCountryPct}% benchmark for ${effectiveCountry}.`,
-      visa_officer_impact:
-        'Admissions and visa officers may question academic preparedness for direct degree entry.',
+      visa_officer_impact: 'Admissions and visa officers may question preparedness for direct entry.',
     });
     fixes.push({
-      action_item:
-        'Pitch pre-masters / pathway entry or flexible-criteria partner universities from our sheet.',
-      required_documents: [
-        'All semester transcripts & degree certificate',
-        'Strong academic SOP highlighting core subjects',
-      ],
+      action_item: 'Pitch pathway/foundation entry or flexible-criteria partner universities.',
+      required_documents: ['All semester/board transcripts', 'Strong academic SOP'],
       upsell_opportunity: upsellServices.sop_visa_docs
         ? 'Agency SOP & Academic Justification Package'
-        : 'External Pathway / SOP Documentation Guidance',
+        : 'Pathway Admissions Guidance',
     });
   } else if (pct < 65) {
-    riskScore += 8;
-    riskFactors.push('+8 borderline academic percentage');
+    riskScore += 6;
+    riskFactors.push('+6 moderate academic percentage');
   }
 
   if (studyGap >= 2 && gapCheck.unexplained) {
-    riskScore += 22;
-    riskFactors.push(`+22 ${studyGap}y gap (${input.gap_activity || 'unexplained'})`);
+    riskScore += 20;
+    riskFactors.push(`+20 ${studyGap}y gap (${input.gap_activity || 'unexplained'})`);
     issues.push({
       category: 'Study Gap',
       severity: 'High',
       detail: `${studyGap}-year gap since ${input.year_of_passing} (${input.gap_activity || 'no verifiable employment'}) is a top refusal trigger in Canada, Australia & UK.`,
       visa_officer_impact:
-        'Visa officer will suspect non-genuine student intent without verifiable salary slips, tax filings, or skill documentation.',
+        'Visa officer expects verifiable salary slips, tax filings, or clear academic/exam documentation.',
     });
     fixes.push({
       action_item:
-        'Steer away from rigid public universities in AU/CA; pitch gap-tolerant UK/partner universities + build documented skill/internship timeline.',
-      required_documents: [
-        'Verifiable work/internship letters + bank salary credits (if any)',
-        'Skill certifications / exam prep timeline for SOP',
-      ],
-      upsell_opportunity: 'Gap Justification SOP + Mock Credibility Interview Prep',
+        'Steer away from rigid AU/CA public universities; pitch gap-tolerant partners + build documented skill/internship timeline.',
+      required_documents: ['Work/internship letters + bank salary credits (if any)', 'Certifications/exam admit cards'],
+      upsell_opportunity: upsellServices.sop_visa_docs
+        ? 'Agency Gap Justification SOP + Mock Credibility Interview'
+        : 'Gap Documentation Review',
     });
     seniorAlerts.push({
       trigger: `Passed ${input.year_of_passing} (${studyGap}y gap) — ${input.gap_activity || 'No full-time work'}`,
       fresher_mistake: 'Promises admission anywhere without checking visa gap scrutiny.',
       senior_counselor_move:
-        `"Because you have a ${studyGap}-year gap, we should avoid strict public universities in Australia/Canada and target gap-friendly partner universities in ${effectiveCountry}—plus we'll structure your SOP around your skill-building."`,
+        `"Because of your ${studyGap}-year gap, we should avoid strict public universities in Australia/Canada and target gap-friendly partner universities—plus we'll document your preparation/skill-building cleanly in your SOP."`,
     });
+  } else if (studyGap === 1 && gapCheck.unexplained) {
+    riskScore += 5;
+    riskFactors.push('+5 1-year exam prep gap');
   } else if (studyGap > maxCountryGap) {
     riskScore += 15;
     riskFactors.push(`+15 study gap (${studyGap}y)`);
-    issues.push({
-      category: 'Study Gap',
-      severity: 'Medium',
-      detail: `${studyGap}-year gap since ${input.year_of_passing} (${input.gap_activity}) needs formal employment/experience documentation.`,
-      visa_officer_impact: 'Credibility interview likely if experience letters lack salary/tax trail.',
-    });
   }
 
   if (input.backlogs >= 6) {
-    riskScore += 22;
-    riskFactors.push(`+22 backlog history (${input.backlogs_label || input.backlogs})`);
+    riskScore += 20;
+    riskFactors.push(`+20 backlog history (${input.backlogs_label || input.backlogs})`);
     issues.push({
       category: 'Backlogs',
       severity: 'High',
-      detail: `${input.backlogs_label || input.backlogs} total backlogs (history + active). Many Tier-1 universities count cleared backlog history and reject automatically.`,
-      visa_officer_impact:
-        'High backlog count raises academic consistency concerns unless targeted to backlog-tolerant partners.',
+      detail: `${input.backlogs_label || input.backlogs} total backlogs (history + active). Tier-1 universities count cleared backlog history and reject automatically.`,
+      visa_officer_impact: 'High backlog count raises academic consistency concerns unless targeted properly.',
     });
     fixes.push({
-      action_item:
-        'Filter out strict Tier-1 universities immediately; apply only to high-backlog-tolerance partner universities.',
+      action_item: 'Filter out strict Tier-1 universities; apply only to high-backlog-tolerance partners.',
       required_documents: ['All attempt-wise marksheets', 'Backlog clearance certificates'],
       upsell_opportunity: 'Priority Multi-University Application Bundle',
     });
@@ -798,37 +1016,34 @@ function buildDeterministicAnalysis(
       trigger: `${input.backlogs_label || input.backlogs} Backlogs (History + Active)`,
       fresher_mistake: 'Applies to strict Tier-1 universities and wastes the student’s application fee.',
       senior_counselor_move:
-        `"With ${input.backlogs_label || input.backlogs} backlogs, Tier-1 universities will reject your application fee. Instead, here are partner universities from our list that accept higher backlog limits and still give full post-study work rights."`,
+        `"With ${input.backlogs_label || input.backlogs} backlogs, Tier-1 universities will reject your application fee. Instead, we'll target partner universities that accept your backlog range and still give full post-study work rights."`,
     });
   } else if (input.backlogs > 0) {
     riskScore += 6;
     riskFactors.push(`+6 minor backlogs (${input.backlogs})`);
   }
 
-  if (streamCheck.mismatch) {
-    riskScore += 16;
-    riskFactors.push('+16 cross-stream progression risk');
+  if (!levelInfo.impossibleProgression && streamCheck.mismatch) {
+    riskScore += 15;
+    riskFactors.push('+15 cross-stream progression risk');
     issues.push({
       category: 'Academic',
       severity: 'High',
       detail: `${streamCheck.reason} Sudden stream changes without bridge coursework trigger visa credibility doubts.`,
-      visa_officer_impact:
-        'Visa officer may refuse under Genuine Student / non-logical academic progression.',
+      visa_officer_impact: 'Visa officer may refuse under non-logical academic progression.',
     });
     fixes.push({
-      action_item:
-        'Write a bridge-rationale SOP linking prior coursework, certifications, or work projects to the target degree.',
-      required_documents: [
-        'MOOC / coding / analytics / domain certifications',
-        'Detailed Statement of Purpose with bridge justification',
-      ],
-      upsell_opportunity: 'Expert Stream-Bridge SOP Drafting + Mock Visa Interview',
+      action_item: 'Write a bridge-rationale SOP linking prior coursework, certifications, or work projects to the target degree.',
+      required_documents: ['Relevant certifications / project portfolio', 'Bridge-justified SOP'],
+      upsell_opportunity: upsellServices.sop_visa_docs
+        ? 'Agency Stream-Bridge SOP Drafting + Mock Interview'
+        : 'Bridge SOP Documentation',
     });
     seniorAlerts.push({
       trigger: `Stream Switch: ${input.highest_qualification} → ${input.target_course_level}`,
-      fresher_mistake: 'Misses visa risk of sudden academic stream change and submits generic SOP.',
+      fresher_mistake: 'Misses visa risk of sudden stream change and submits generic SOP.',
       senior_counselor_move:
-        `"Moving from ${input.highest_qualification} to ${input.target_course_level} requires a bridge rationale. In your SOP, we will highlight analytical/relevant projects or short certifications so the visa officer sees logical progression."`,
+        `"Moving from ${input.highest_qualification} to ${input.target_course_level} needs a clear bridge story in your SOP—highlighting relevant analytical/project work so the visa officer sees logical progression."`,
     });
   }
 
@@ -839,20 +1054,18 @@ function buildDeterministicAnalysis(
       category: 'English Proficiency',
       severity: 'Medium',
       detail: `English status: "${input.english_status || input.english_status_budget}". No finalized IELTS/PTE/TOEFL score yet.`,
-      visa_officer_impact:
-        'Relying solely on an MOI waiver limits university choices and can trigger extra credibility questioning.',
+      visa_officer_impact: 'Relying solely on MOI limits options and can invite extra credibility checks.',
     });
     fixes.push({
-      action_item:
-        'Offer conditional application via MOI-eligible partners now while enrolling in fast-track IELTS/PTE prep.',
+      action_item: 'File conditional offer via MOI-eligible partners now while starting fast-track IELTS/PTE prep.',
       required_documents: ['12th English marksheet (for MOI check)', 'Passport copy'],
       upsell_opportunity: upsellServices.ielts_coaching
         ? 'Agency In-House IELTS / PTE Crash Course Batch'
         : 'Target MOI-Waiver Partners or External IELTS Prep',
     });
   } else if (english.ieltsEq < minIelts) {
-    riskScore += 16;
-    riskFactors.push(`+16 English (~${english.ieltsEq}) below ${minIelts}`);
+    riskScore += 15;
+    riskFactors.push(`+15 English (~${english.ieltsEq}) below ${minIelts}`);
     issues.push({
       category: 'English Proficiency',
       severity: 'High',
@@ -861,33 +1074,70 @@ function buildDeterministicAnalysis(
     });
   }
 
-  if (budgetCheck.needsLoan || budgetCheck.tightBudget) {
-    riskScore += 8;
-    riskFactors.push('+8 education loan / tight budget coordination');
+  // Real INR Budget Math Check (Tuition + Living vs Student Budget) & Respect Self-Funded vs Loan
+  if (budgetEval.shortfallLakhs > 0) {
+    riskScore += budgetEval.shortfallLakhs >= 8 ? 20 : 14;
+    riskFactors.push(`+${budgetEval.shortfallLakhs >= 8 ? 20 : 14} budget shortfall (~₹${budgetEval.shortfallLakhs}L)`);
     issues.push({
       category: 'Financial / Visa',
-      severity: 'Medium',
-      detail: `Funding profile: "${input.budget_funding || input.english_status_budget}". Cannot pitch ₹45L+ upfront-deposit options.`,
+      severity: budgetEval.shortfallLakhs >= 8 ? 'High' : 'Medium',
+      detail: budgetEval.summary,
       visa_officer_impact:
         visaRule?.financial_proof_rule ||
-        'Loan sanction letter and disbursement timeline must align cleanly before tuition deposit & visa filing.',
+        'Insufficient upfront funds for 1st-year tuition + living proof causes visa refusal.',
     });
+
+    if (budgetCheck.isSelfFunded) {
+      fixes.push({
+        action_item: `Be upfront with parents: ${effectiveCountry} needs ~₹${Math.round(
+          budgetEval.totalRequiredLakhs,
+        )}L. Either top up family liquid funds by ~₹${budgetEval.shortfallLakhs}L OR pivot to UK/Germany/France where ₹${budgetLakhs}L covers costs comfortably.`,
+        required_documents: [
+          '6-month liquid sponsor bank statements / FD proof',
+          'Sponsor ITR & income documents',
+        ],
+        upsell_opportunity: upsellServices.education_loan
+          ? 'Optional Top-Up Education Loan (Only if family prefers not to stretch liquid savings)'
+          : 'Country Pivot to Lower-Cost Destination (Germany / France / Ireland)',
+      });
+      seniorAlerts.push({
+        trigger: `Self-Funded ₹${budgetLakhs}L vs ${effectiveCountry} Cost (~₹${Math.round(budgetEval.totalRequiredLakhs)}L)`,
+        fresher_mistake: 'Tells the family their budget fits fine, or blindly pitches an education loan when they chose Self-Funded.',
+        senior_counselor_move:
+          `"Since you're self-funding within ₹${budgetLakhs}L, ${effectiveCountry} requires about ₹${Math.round(
+            budgetEval.totalRequiredLakhs,
+          )}L upfront (tuition + living proof)—so we can either top up family funds by ~₹${budgetEval.shortfallLakhs}L or look at countries where your ₹${budgetLakhs}L budget covers everything comfortably."`,
+      });
+    } else {
+      fixes.push({
+        action_item:
+          'Shortlist universities with fast conditional offers and reasonable deposits so the education loan sanctions before the deposit deadline.',
+        required_documents: [
+          'Co-applicant KYC, ITR (2–3 yrs) & salary/business proof for education loan',
+          '6-month bank statement',
+        ],
+        upsell_opportunity: upsellServices.education_loan
+          ? 'Agency Education Loan Desk (100% Unsecured / Collateral Loan Sanction)'
+          : 'Coordinate Direct Bank Loan Pre-Approval Before Deposit Deadline',
+      });
+      seniorAlerts.push({
+        trigger: `Loan Funding + ~₹${budgetEval.shortfallLakhs}L Gap for ${effectiveCountry}`,
+        fresher_mistake: 'Pitches ₹45L+ or heavy upfront-deposit universities without aligning loan sanction timing.',
+        senior_counselor_move:
+          `"Since we're using an education loan and ${effectiveCountry} needs ~₹${Math.round(
+            budgetEval.totalRequiredLakhs,
+          )}L total, let's lock fast conditional offers + scholarships so our loan desk sanctions funds well before deposit deadlines."`,
+      });
+    }
+  } else if (budgetCheck.needsLoan) {
+    riskScore += 6;
+    riskFactors.push('+6 education loan coordination');
     fixes.push({
-      action_item:
-        'Shortlist universities with fast conditional offers and flexible deposit deadlines so loan sanction finishes on time.',
-      required_documents: [
-        'Co-applicant KYC, ITR (2–3 yrs) & salary/business proof for education loan',
-        '6-month bank statement',
-      ],
+      action_item: 'Coordinate conditional offer + loan sanction timeline cleanly before tuition deposit.',
+      required_documents: ['Co-applicant KYC & 2–3 yr ITRs'],
       upsell_opportunity: upsellServices.education_loan
-        ? 'Agency Education Loan Desk (100% Unsecured / Collateral Loan Sanction)'
-        : 'Coordinate Direct Bank Loan Pre-Approval Before Deposit Deadline',
-    });
-    seniorAlerts.push({
-      trigger: `Funding: ${input.budget_funding || 'Education Loan / Budget Sensitive'}`,
-      fresher_mistake: 'Wastes 45 minutes pitching expensive ₹45L+ or upfront-deposit universities.',
-      senior_counselor_move:
-        '"Since we are planning around an education loan/tighter budget, let’s shortlist partner universities that issue conditional offers fast and offer scholarships so our loan partner can sanction your funds before the deposit deadline."',
+        ? 'Agency Education Loan Desk'
+        : 'Bank Loan Pre-Approval',
     });
   }
 
@@ -897,34 +1147,34 @@ function buildDeterministicAnalysis(
     issues.push({
       category: 'Financial / Visa',
       severity: 'High',
-      detail: `Prior visa refusal reported ("${input.prior_visa_refusal}"). Refusal history dramatically increases scrutiny if applying to the same country without new circumstances.`,
-      visa_officer_impact:
-        'Non-disclosure causes an automatic multi-year ban; re-applying blindly repeats the refusal.',
+      detail: `Prior visa refusal reported ("${input.prior_visa_refusal}"). Re-applying blindly repeats the refusal.`,
+      visa_officer_impact: 'Non-disclosure causes a multi-year ban; refusal notice must be addressed.',
     });
     fixes.push({
-      action_item:
-        'Obtain the exact previous refusal letter (214(b)/GCMS/refusal notice) and evaluate pivoting to a safer destination (e.g. UK/Germany/Ireland).',
-      required_documents: ['Previous visa refusal letter / GCMS notes', 'Updated financial & SOP package'],
-      upsell_opportunity: 'Refusal Re-Strategy & Credibility Remediation Package',
+      action_item: 'Review the exact refusal letter (214(b)/GCMS) and pivot to a higher-approval destination if needed.',
+      required_documents: ['Previous refusal letter / GCMS notes', 'Updated financial & SOP package'],
+      upsell_opportunity: upsellServices.sop_visa_docs
+        ? 'Agency Refusal Re-Strategy & Credibility Package'
+        : 'Refusal Documentation Review',
     });
     seniorAlerts.push({
       trigger: `Prior Visa Refusal: ${input.prior_visa_refusal}`,
       fresher_mistake: 'Treats a refused applicant like a fresh lead or advises hiding past refusals.',
       senior_counselor_move:
-        '"Having a prior refusal is completely manageable if we declare it transparently and pivot smartly—let’s review your refusal letter first so we either fix the exact gap or target a higher-approval country like UK/Europe."',
+        '"Having a prior refusal is completely manageable if we declare it transparently and review your refusal letter first—we can either fix that exact gap or pivot to a higher-approval destination."',
     });
   }
 
-  riskScore = Math.max(5, Math.min(95, riskScore));
-  const risk_level: RiskLevel = riskScore >= 60 ? 'High' : riskScore >= 35 ? 'Medium' : 'Low';
+  riskScore = Math.max(10, Math.min(95, riskScore));
+  const risk_level = calibrateRiskLevel(riskScore);
+  const readiness_score = Math.max(5, Math.min(95, 100 - riskScore));
   const risk_score_explanation =
     riskFactors.length > 0
-      ? `Baseline 15 + risk adjustments (${riskFactors.join(', ')}) = ${riskScore}/100.`
-      : `Clean profile baseline (${riskScore}/100) with no major academic, gap, stream, or visa red flags.`;
+      ? `Risk ${riskScore}/100 (${readiness_score}/100 Readiness): Baseline 12 + adjustments (${riskFactors.join(', ')}).`
+      : `Risk ${riskScore}/100 (${readiness_score}/100 Readiness): Strong profile with minimal academic, gap, or financial friction.`;
 
-  const topUniName = topMatches[0]?.university_name || 'our top partner universities';
+  const topUniName = topMatches[0]?.university_name;
   const topIntake = topMatches[0]?.intake || 'the upcoming intake';
-
   const displayCountry = isOpenToSuggestions
     ? `${effectiveCountry} (Recommended Best Fit)`
     : effectiveCountry;
@@ -934,22 +1184,22 @@ function buildDeterministicAnalysis(
       risk_level === 'Low'
         ? 'Strong Admit Readiness'
         : risk_level === 'Medium'
-          ? 'Promising Profile — Needs Fine-Tuning'
-          : 'Eligible via Guided Strategy',
+          ? 'Promising Profile — Needs Strategy'
+          : 'Guided Pathway Recommended',
     encouraging_summary: isOpenToSuggestions
       ? `Great news, ${input.name}! Based on your academic profile (${input.percentage_cgpa}) and budget, you are eligible for ${eligibleCountries.length} top study destinations (${eligibleCountries.join(', ')}). Each has different post-study work rules and visa timelines—connect with our Senior Counselor to compare your best-fit options.`
-      : `Great news, ${input.name}! Based on your ${input.highest_qualification} background (${input.percentage_cgpa}) for ${input.target_course_level || 'your target program'} in ${displayCountry}, your profile qualifies for strong university pathways through ${agencyName}.`,
+      : `Thanks for checking your eligibility, ${input.name}! Based on your ${input.highest_qualification} background (${input.percentage_cgpa}) and interest in ${effectiveCountry}, our team has mapped out your strongest university & visa pathway options.`,
     minor_gap_alert:
       issues.length > 0
-        ? `We spotted ${issues.length} strategic checkpoint(s) (such as ${issues
+        ? `We spotted ${issues.length} key checkpoint(s) (such as ${issues
             .slice(0, 2)
             .map((i) => i.category.toLowerCase())
-            .join(' & ')}) that determine scholarship and visa approval—our senior counselor will walk you through how to position them cleanly.`
-        : `Your academic timeline and profile look solid—timing your intake and financial documents properly will maximize your admit speed.`,
+            .join(' & ')}) that determine university eligibility and visa approval—our senior counselor will walk you through the exact roadmap.`
+        : `Your academic profile and English readiness look solid—choosing the right intake and financial documentation timeline will maximize your admit speed.`,
     cta_headline: 'Connect with Senior Counselor',
     cta_subtext: isOpenToSuggestions
       ? `Our senior advisor at ${agencyName} has compared ${eligibleCountries.join(', ')} for your budget & profile and has your top shortlisted options ready.`
-      : `Our senior ${effectiveCountry} specialist at ${agencyName} has your shortlisted university matches and personalized roadmap ready.`,
+      : `Our senior ${effectiveCountry} advisor at ${agencyName} has your eligibility check and personalized university roadmap ready.`,
   };
 
   const countryBrief = buildCountryVisaBrief(effectiveCountry, visaRule);
@@ -962,10 +1212,20 @@ function buildDeterministicAnalysis(
     });
   }
 
+  // Natural Senior Indian Counselor Script Tone
+  const openingHook = levelInfo.impossibleProgression
+    ? `Hi ${input.name}, I just reviewed your profile for ${effectiveCountry}. Having ${input.percentage_cgpa} in ${input.highest_qualification} with ${input.backlogs_label || input.backlogs} backlogs${english.hasScore ? ` and ${input.english_status}` : ''} is a solid start, and since you've just finished 12th, let's plan your Bachelor's pathway smartly so your visa and budget align cleanly. Are you and your parents free for a quick 10-minute call today?`
+    : topUniName
+      ? `Hi ${input.name}, I just reviewed your profile for ${displayCountry}. Having ${input.percentage_cgpa} in ${input.highest_qualification} with ${input.backlogs_label || input.backlogs} backlogs${english.hasScore ? ` and ${input.english_status}` : ''} puts you in a strong position, and we already have partner options like ${topUniName} for ${topIntake}. Before we lock applications, tell me—are you strictly fixed on ${effectiveCountry}, or open to comparing countries where your ${input.budget_funding || `₹${budgetLakhs}L`} budget fits even more comfortably?`
+      : `Hi ${input.name}, I just reviewed your profile for ${displayCountry}. Having ${input.percentage_cgpa} in ${input.highest_qualification} with ${input.backlogs_label || input.backlogs} backlogs${english.hasScore ? ` and ${input.english_status}` : ''} gives us clear options, and I want to walk you through the smartest university and budget fit so we don't waste application fees. Do you have 5 minutes to discuss?`;
+
   const output_b: OutputB = {
     visa_risk_score: riskScore,
+    readiness_score,
     risk_level,
     risk_score_explanation,
+    budget_math_summary: budgetEval.summary,
+    no_match_guidance: noMatchGuidance,
     profile_snapshot: `${input.name} | ${input.highest_qualification} (${input.percentage_cgpa}, ${input.year_of_passing}, ${studyGap}y gap: ${input.gap_activity || 'N/A'}) → ${input.target_course_level || 'Degree'} in ${displayCountry} | Backlogs: ${input.backlogs_label || input.backlogs} | ${input.english_status || input.english_status_budget} | ${input.budget_funding || ''} | Prior Refusal: ${input.prior_visa_refusal || 'No'}`,
     multi_country_comparison: comparison,
     senior_red_flag_alerts: seniorAlerts,
@@ -977,10 +1237,8 @@ function buildDeterministicAnalysis(
             {
               category: 'Financial / Visa',
               severity: 'Low',
-              detail:
-                'No major academic, backlog, stream, or refusal red flags; verify liquid financial proof early.',
-              visa_officer_impact:
-                'Ensure funds meet exact maintenance duration rules before CAS/I-20/visa filing.',
+              detail: 'No major academic, backlog, stream, or refusal red flags; verify liquid financial proof early.',
+              visa_officer_impact: 'Ensure funds meet exact maintenance duration rules before visa filing.',
             },
           ],
     exact_fixes_and_upsells:
@@ -990,7 +1248,9 @@ function buildDeterministicAnalysis(
             {
               action_item: 'Fast-track conditional/unconditional offer submission for the upcoming intake.',
               required_documents: ['Passport', 'Academic transcripts & certificates', 'Updated CV'],
-              upsell_opportunity: 'SOP Polish + Education Loan / Forex Assistance',
+              upsell_opportunity: upsellServices.sop_visa_docs
+                ? 'Agency SOP & Visa Filing Support'
+                : 'Fast-Track Offer Filing',
             },
           ],
     matched_partner_universities: topMatches.map((m) => ({
@@ -1006,57 +1266,83 @@ function buildDeterministicAnalysis(
       intake: m.intake,
       match_confidence: m.confidence,
       match_rationale: m.rationale,
-      counselor_pitch_angle: `Position ${m.university_name} (${m.intake}, Tuition: ${m.annual_tuition_fee || 'TBD'}, Initial Deposit: ${m.initial_deposit || 'TBD'}) for ${input.target_course_level || m.course_level}${m.special_notes ? `. Watch-out: ${m.special_notes}` : ''}.`,
+      counselor_pitch_angle: `Position ${m.university_name} (${m.intake}, Tuition: ${m.annual_tuition_fee || 'TBD'}, Deposit: ${m.initial_deposit || 'TBD'}) for ${levelInfo.eligibleLevel}${m.special_notes ? `. Watch-out: ${m.special_notes}` : ''}.`,
     })),
-    opening_counseling_script: `Hi ${input.name}, I just reviewed your ${displayCountry} profile from ${agencyName} for ${input.target_course_level || 'your target degree'} and you have a solid path for ${topIntake}. Specifically, we shortlisted partner options like ${topUniName} that fit your academic background${budgetCheck.needsLoan ? ' and education loan timeline' : ''}, provided we structure your ${issues[0]?.category.toLowerCase() ?? 'application'} cleanly. Are you free for a quick 10-minute call today so I can walk you through the shortlisted universities and fee waivers?`,
+    opening_counseling_script: openingHook,
     point_by_point_script: [
       {
-        stage: '1. Rapport & Strength Highlight',
-        key_point_to_highlight: `Validate ${input.name}'s ${input.highest_qualification} (${input.percentage_cgpa}) and ${input.target_course_level || 'degree'} goal.`,
-        exact_script: `"Hi ${input.name}, thanks for completing your readiness check with ${agencyName}. First, the good news—with ${input.percentage_cgpa} in ${input.highest_qualification}, you have realistic options for ${input.target_course_level || 'your program'} in ${displayCountry} for ${topIntake}, and we already have partner university matches lined up."`,
+        stage: '1. Warm Indian Counselor Opening & Strength Highlight',
+        key_point_to_highlight: `Praise real strengths (${input.percentage_cgpa}, ${input.backlogs_label || input.backlogs} backlogs, English) and ask the key budget/country question naturally.`,
+        exact_script: `"${openingHook}"`,
       },
       {
-        stage: '2. Hidden Rejection Triggers (Gap / Backlogs / Stream / Refusal)',
+        stage: '2. Academic / Gap / Hidden Trigger Positioning',
         key_point_to_highlight:
           seniorAlerts.length > 0
-            ? `Address ${seniorAlerts.map((a) => a.trigger).join(' + ')} like a senior counselor.`
-            : 'Highlight clean academic progression and zero prior visa red flags.',
+            ? `Address ${seniorAlerts.map((a) => a.trigger).join(' + ')} transparently with parents/student.`
+            : 'Reassure student/parents on clean progression and timeline.',
         exact_script:
           seniorAlerts.length > 0
             ? seniorAlerts[0].senior_counselor_move
-            : `"Because your academic progression, ${input.backlogs_label || input.backlogs} backlogs, and visa history look clean, you have a strong advantage to target early scholarship deadlines and smooth visa clearance."`,
+            : `"Your academic flow and ${input.backlogs_label || input.backlogs} backlogs are clean—visa officers like straightforward timelines like yours, especially if we keep your gap explanation crisp in the SOP."`,
       },
       {
-        stage: '3. Partner University & Commission-Aligned Pitch',
-        key_point_to_highlight: `Pitch ${topUniName} (and backup partners) while avoiding wasted fees at incompatible universities.`,
-        exact_script: `"Based on your profile, ${topUniName} is one of our strongest matches right now because their eligibility criteria fit your exact profile and their ${topIntake} intake is open. Because they are an official partner of ${agencyName}, we can fast-track your offer letter and check fee waivers or bursaries."`,
+        stage: '3. Partner University & Honest Stream Fit',
+        key_point_to_highlight: topUniName
+          ? `Pitch ${topUniName} (${topIntake}) with clear career & post-study work ROI.`
+          : 'Be transparent if no direct partner matches in the chosen country and pivot smartly.',
+        exact_script: topUniName
+          ? `"Looking at your ${levelInfo.eligibleLevel} eligibility and ${input.target_course_level || 'course'} interest, ${topUniName} is a strong match for ${topIntake}—their entry criteria fit you well, and through ${agencyName} we can fast-track your offer and check early-bird fee waivers."`
+          : `"To be completely honest with you, for ${input.target_course_level || 'this exact program'} in ${effectiveCountry}, we should be selective rather than wasting application fees—let's compare our top compatible ${levelInfo.eligibleLevel} partner options across UK/Europe/Ireland where acceptance and post-study work ROI are much stronger."`,
       },
       {
-        stage: '4. English, Budget/Loan & Live Visa Policy',
-        key_point_to_highlight: `Cover ${input.english_status || 'English readiness'}, ${input.budget_funding || 'funding'}, and ${effectiveCountry} rules.`,
-        exact_script: `"On funding and visa rules for ${effectiveCountry}: ${visaRule?.financial_proof_rule || 'verifiable tuition + living funds are required'}. ${budgetCheck.needsLoan ? 'Because you need an education loan, we will lock your conditional offer first so our loan partner can sanction funds well ahead of the deposit deadline.' : 'Let us verify your liquid sponsor statements early.'} After graduation, ${visaRule?.post_study_work_rights || 'post-study work rights give strong career ROI'}."`,
+        stage: '4. Real INR Budget, Funding & Visa Policy',
+        key_point_to_highlight: `Explain exact INR cost (${budgetEval.summary}) respecting their ${budgetCheck.isSelfFunded ? 'Self-Funded' : 'Education Loan'} choice.`,
+        exact_script:
+          budgetEval.shortfallLakhs > 0
+            ? budgetCheck.isSelfFunded
+              ? `"One practical thing to plan with your parents right now: ${effectiveCountry} needs roughly ₹${Math.round(
+                  budgetEval.totalRequiredLakhs,
+                )}L in 1st-year tuition + living proof (${visaRule?.financial_proof_rule || 'mandatory visa funds'}). Since you are self-funding around ₹${budgetLakhs}L, we can either top up liquid funds by ~₹${budgetEval.shortfallLakhs}L or look at destinations where ₹${budgetLakhs}L covers everything comfortably."`
+              : `"On finances, ${effectiveCountry} requires roughly ₹${Math.round(
+                  budgetEval.totalRequiredLakhs,
+                )}L for tuition + living proof. Since you're planning an education loan, let's lock a fast conditional offer first so your loan gets sanctioned well ahead of the deposit deadline."`
+            : `"Budget-wise, your ₹${budgetLakhs}L plan aligns well with ${effectiveCountry} (${visaRule?.financial_proof_rule || 'tuition + living proof'}). Plus after graduation, ${visaRule?.post_study_work_rights || 'post-study work rights'} give you solid time to recover your investment."`,
       },
       {
-        stage: '5. Closing CTA & Document Ask',
-        key_point_to_highlight: 'Lock 48-hour document collection + upsell (IELTS coaching / Loan / SOP).',
-        exact_script: `"Here is our immediate 48-hour action plan: send me your marksheets, passport copy, ${studyGap >= 2 ? 'any work/certification proof, ' : ''}${hasRefusal ? 'your prior refusal letter, ' : ''}and ${!english.hasScore ? 'let us schedule your IELTS/PTE diagnostic test' : 'your English scorecard'} on WhatsApp today. Shall I send the exact checklist right now?"`,
+        stage: '5. Closing Next Step & WhatsApp Document Ask',
+        key_point_to_highlight: 'Lock 48-hour WhatsApp document collection without sounding pushy.',
+        exact_script: `"Let's do one simple next step today—send me photos/PDFs of your marksheets, passport copy, ${
+          !english.hasScore ? 'and let us check your English test plan ' : 'and your English scorecard '
+        }on WhatsApp. I'll prepare your exact shortlist with fee waivers and visa timeline by tomorrow so you and your parents can decide calmly."`,
       },
     ],
     common_objections_and_rebuttals: [
       {
-        likely_objection: '"I don\'t have IELTS/PTE yet—can we wait until later?"',
+        likely_objection:
+          budgetEval.shortfallLakhs > 0
+            ? `"Is our ₹${budgetLakhs}L budget sufficient for ${effectiveCountry}?"`
+            : '"Why these partner universities instead of top-ranked public universities?"',
         expert_rebuttal:
-          '"We can file conditional applications right away at select partners (or check MOI waiver where eligible), so you don\'t lose seats—while starting fast-track IELTS/PTE prep so your unconditional offer and visa aren\'t delayed."',
+          budgetEval.shortfallLakhs > 0
+            ? budgetCheck.isSelfFunded
+              ? `"I want to be 100% transparent so there are no surprises at the visa stage: ${effectiveCountry} needs around ₹${Math.round(
+                  budgetEval.totalRequiredLakhs,
+                )}L total (tuition + mandatory living proof). With ₹${budgetLakhs}L self-funded, we should either plan a ~₹${budgetEval.shortfallLakhs}L buffer/scholarship or compare UK/Germany/France where ₹${budgetLakhs}L fits easily."`
+              : `"With ₹${budgetLakhs}L via an education loan, ${effectiveCountry} needs around ₹${Math.round(
+                  budgetEval.totalRequiredLakhs,
+                )}L upfront, so we'll target universities offering scholarships and quick conditional offers so the bank loan covers the gap smoothly."`
+            : `"Famous Tier-1 universities auto-reject profiles outside narrow cutoffs and waste application fees. Partner universities give fast offer turnaround, fee waivers, and the exact same post-study work visa rights."`,
       },
       {
-        likely_objection: `"Will my ${studyGap >= 2 ? `${studyGap}-year gap` : input.backlogs >= 6 ? `${input.backlogs_label || input.backlogs} backlogs` : hasRefusal ? 'prior visa refusal' : 'academic profile'} cause a rejection?"`,
+        likely_objection: `"Will my ${studyGap >= 1 ? `${studyGap}-year gap` : `${input.backlogs_label || input.backlogs} backlogs`} hurt my visa?"`,
         expert_rebuttal:
-          '"Not when positioned correctly upfront. Visa officers reject unaddressed risks, not well-documented applicants—by choosing backlog/gap-friendly partner universities and structuring your SOP + financial timeline before filing, approval rates stay strong."',
+          '"Not if we explain it cleanly upfront. Visa officers don’t reject students for a documented 1-year preparation gap or cleared backlogs—they reject vague timelines, which is exactly why we prepare your SOP and financial trail before filing."',
       },
       {
-        likely_objection: '"Why these universities instead of famous public/Tier-1 universities?"',
+        likely_objection: '"What if we don\'t get an admit or visa?"',
         expert_rebuttal:
-          `"Famous Tier-1 universities auto-reject profiles outside strict cutoffs and waste application fees. ${topUniName} matches your exact eligibility, issues conditional offers fast for loan sanctioning, and still delivers full post-study work rights."`,
+          '"That’s why we never apply blindly to just one strict university. We always pair a primary target with a high-acceptance backup partner that matches your exact percentage, backlogs, and budget—so your intake is never wasted."',
       },
     ],
   };
@@ -1080,9 +1366,15 @@ function buildLlmPrompt(
     isOpenToSuggestions,
     eligibleCountries,
     topPartners: candidatePartners,
+    noMatchGuidance,
   } = multiEval;
   const currentYear = new Date().getFullYear();
   const studyGap = Math.max(0, currentYear - input.year_of_passing);
+  const levelInfo = detectAcademicLevelInfo(input.highest_qualification, input.target_course_level);
+  const budgetLakhs = parseBudgetLakhs(input.budget_funding || input.english_status_budget);
+  const budgetCheck = detectBudgetConstraints(input.budget_funding || input.english_status_budget);
+  const budgetEval = computeBudgetAnalysis(effectiveCountry, budgetLakhs, candidatePartners[0]);
+
   const activeUpsells = [
     upsellServices.ielts_coaching ? 'In-House IELTS/PTE Coaching' : null,
     upsellServices.education_loan ? 'Education Loan Assistance' : null,
@@ -1090,30 +1382,32 @@ function buildLlmPrompt(
     upsellServices.foreign_language ? 'German / Foreign Language Classes' : null,
   ].filter(Boolean);
 
-  return `You are Nexa Copilot, a 10-year veteran study abroad mentor arming a fresher counselor at "${agencyName}" to handle hidden visa & admission rejection triggers like an expert.
+  return `You are a 10-year veteran Indian study abroad senior counselor mentoring a junior counselor at "${agencyName}".
+Speak like a warm, practical, senior Hyderabad/Indian counselor talking to students and parents (NEVER stiff Western HR phrasing like "Tell me what excites you about this field").
 
-AGENCY IN-HOUSE SERVICES AVAILABLE TO PITCH (ONLY pitch upsells from this list):
-${activeUpsells.length > 0 ? activeUpsells.join(', ') : 'None configured (focus purely on admission & visa fixes)'}
-
-Analyze this student's 10-field profile (+ optional attached resume/marksheet excerpt) against live Neon visa rules and the agency's partner universities below, and return ONLY valid JSON matching the exact schema.
+AGENCY IN-HOUSE SERVICES AVAILABLE TO PITCH (ONLY pitch upsells from this list, AND NEVER pitch an education loan if the student selected Self-Funded unless clearly framed as an optional shortfall bridge):
+${activeUpsells.length > 0 ? activeUpsells.join(', ') : 'None configured'}
 
 10-FIELD STUDENT PROFILE:
 1. Name & WhatsApp: ${input.name} (${input.phone_whatsapp})
-2. Preferred Country: ${input.target_country}${isOpenToSuggestions ? ` (MULTI-COUNTRY PROFILE MATCH MODE: evaluate top options across ${eligibleCountries.join(', ')}, ranking #1 Best-Fit "${effectiveCountry}" and #2 Backup)` : ''}
+2. Preferred Country: ${input.target_country}${isOpenToSuggestions ? ` (MULTI-COUNTRY MATCH: evaluate ${eligibleCountries.join(', ')}, #1 Best-Fit "${effectiveCountry}")` : ''}
 3. Target Course & Level: ${input.target_course_level || 'Not specified'}
-4. Highest Qualification & Stream/Branch: ${input.highest_qualification}
+4. Highest Qualification & Stream/Branch: ${input.highest_qualification} (True Eligible Level: ${levelInfo.eligibleLevel}${levelInfo.impossibleProgression ? ' — IMPOSSIBLE PROGRESSION ALERT: 12th Grade student cannot apply for Master’s/MBA!' : ''})
 5. Percentage / CGPA: ${input.percentage_cgpa}
 6. Year of Passing & Gap Activity: ${input.year_of_passing} (${studyGap}y gap as of ${currentYear}) — Activity: ${input.gap_activity || 'Not specified'}
 7. Total Backlogs (History + Active): ${input.backlogs_label || input.backlogs}
 8. English Test Status & Score: ${input.english_status || input.english_status_budget}
-9. Total Budget & Funding Source: ${input.budget_funding || 'See field 8'}
+9. Total Budget & Funding Source: ${input.budget_funding || 'See field 8'} (${budgetCheck.isSelfFunded ? 'STRICTLY SELF-FUNDED' : 'Loan / Mixed'})
 10. Prior Visa Refusals: ${input.prior_visa_refusal || 'No'}
 ${input.document_excerpt ? `\nEXTRACTED RESUME / MARKSHEET EXCERPT:\n${input.document_excerpt}\n` : ''}
+
+REAL INR BUDGET MATH CHECK:
+${budgetEval.summary}
 
 LIVE GLOBAL VISA / POLICY RULES:
 ${isOpenToSuggestions ? JSON.stringify(allVisaRules.filter((r) => eligibleCountries.includes(r.country))) : visaRule ? JSON.stringify(visaRule) : 'Use current international student visa norms.'}
 
-AGENCY PARTNER UNIVERSITIES (Pre-ranked candidates from Neon${isOpenToSuggestions ? ' across top 2–3 eligible countries, ordered by fit & commission' : ''}):
+ELIGIBLE AGENCY PARTNER UNIVERSITIES (Pre-filtered for True Level "${levelInfo.eligibleLevel}" and Target Stream):
 ${
   candidatePartners.length > 0
     ? JSON.stringify(
@@ -1137,31 +1431,28 @@ ${
           pre_score_notes: u.rationale,
         })),
       )
-    : 'No partner universities uploaded yet for this agency.'
+    : `NONE MATCHED. ${noMatchGuidance || 'Do NOT invent or force-match incompatible universities (such as pitching an MBA to a CS/12th student). Tell the counselor honestly to pivot countries or target Bachelor’s CS programs.'}`
 }
 
-STRICT OUTPUT RULES:
-1. "output_a" (STUDENT-FACING):
-   - Encouraging readiness summary + minor gap alert + "Connect with Senior Counselor" CTA.
-   - ${isOpenToSuggestions ? `Mention the 2–3 eligible destinations (${eligibleCountries.join(', ')}) to build excitement without naming specific universities or exact fixes.` : 'STRICTLY WITHHOLD specific partner university names and exact step-by-step fixes.'}
-2. "output_b" (COUNSELOR-FACING EXPERT CHEAT SHEET):
-   - ${isOpenToSuggestions ? `MUST include "multi_country_comparison" with #1 best_fit_country (highest visa safety + agency commission), #2 backup_country, countries_evaluated array, and a 3-sentence "country_pitch_script" guiding the family cleanly.` : 'Omit multi_country_comparison since student already picked a country.'}
-   - Catch hidden triggers: unexplained study gaps (2+ yrs without verifiable work), backlog history (cleared + active), academic stream mismatch vs non_relevant_bg_ok, 100% education loan / tight budget vs annual_tuition_fee & initial_deposit, MOI waiver fit, regional/special notes, and prior visa refusals.
-   - senior_red_flag_alerts: array of { trigger, fresher_mistake, senior_counselor_move } for every detected hidden trigger.
-   - exact_issues: each with "visa_officer_impact".
-   - exact_fixes_and_upsells: each with "action_item", "required_documents" array, and "upsell_opportunity" (strictly matching AGENCY IN-HOUSE SERVICES AVAILABLE TO PITCH when applicable).
-   - matched_partner_universities: up to ${isOpenToSuggestions ? '6' : '5'} BEST matches strictly from the AGENCY PARTNER UNIVERSITIES list above (never invent names), preserving their exact key_streams, annual_tuition_fee, initial_deposit, moi_accepted, special_notes, commission_tier & intake, plus "counselor_pitch_angle".
-   - opening_counseling_script: crisp 3-sentence opening hook.
-   - point_by_point_script: 5 detailed stages covering rapport, hidden rejection triggers, partner pitch, budget/deposit/loan/visa rules, and closing document ask.
-   - common_objections_and_rebuttals: 3 realistic objections with word-for-word expert rebuttals.
+STRICT RULES:
+1. "output_a" (STUDENT-FACING): Encouraging, honest, high-level. Strictly withhold partner university names and exact fixes.
+2. "output_b" (COUNSELOR-FACING):
+   - SCORE CALIBRATION: "visa_risk_score" is 0–100 (higher = RISKIER: <35 = "Low", 35–59 = "Medium", >=60 = "High") and "readiness_score" = 100 - visa_risk_score. ${levelInfo.impossibleProgression || budgetEval.shortfallLakhs > 0 ? 'Because of impossible progression or budget shortfall, visa_risk_score MUST be >= 40 (Medium or High).' : ''}
+   - IMPOSSIBLE PROGRESSION: If student has 12th grade and picked Master's/MBA, flag it immediately in senior_red_flag_alerts & exact_issues, and never pitch Masters universities!
+   - WRONG STREAM GUARDRAIL: Only include universities from ELIGIBLE AGENCY PARTNER UNIVERSITIES above (if empty, return matched_partner_universities: [] and set "no_match_guidance").
+   - REAL INR BUDGET MATH: Include "budget_math_summary" using the exact INR figures above. Respect Self-Funded vs Loan!
+   - NATURAL INDIAN COUNSELOR TONE: Write warm, practical scripts an Indian counselor can read naturally to a student and their parents.
 
-Return valid JSON matching:
+Return strictly valid JSON matching:
 {
   "output_a": { "readiness_badge": "string", "encouraging_summary": "string", "minor_gap_alert": "string", "cta_headline": "Connect with Senior Counselor", "cta_subtext": "string" },
   "output_b": {
-    "visa_risk_score": 42,
-    "risk_level": "Low" | "Medium" | "High",
+    "visa_risk_score": 45,
+    "readiness_score": 55,
+    "risk_level": "Medium",
     "risk_score_explanation": "string",
+    "budget_math_summary": "string",
+    "no_match_guidance": "string (optional if matched_partner_universities is empty)",
     "profile_snapshot": "string",${
       isOpenToSuggestions
         ? `
@@ -1184,6 +1475,46 @@ Return valid JSON matching:
     "common_objections_and_rebuttals": [{ "likely_objection": "string", "expert_rebuttal": "string" }]
   }
 }`;
+}
+
+function enforcePostLlmGuardrails(
+  rawB: z.infer<typeof OutputBSchema>,
+  multiEval: MultiCountryEvaluation,
+  levelInfo: ReturnType<typeof detectAcademicLevelInfo>,
+  budgetEval: ReturnType<typeof computeBudgetAnalysis>,
+  visaRule: VisaRule | null,
+): OutputB {
+  // 1. Calibrate risk score & level so label and number never contradict
+  let riskScore = Math.round(rawB.visa_risk_score);
+  if (levelInfo.impossibleProgression && riskScore < 45) riskScore = 45;
+  if (budgetEval.shortfallLakhs > 0 && riskScore < 38) riskScore = 38;
+  riskScore = Math.max(5, Math.min(95, riskScore));
+
+  const risk_level = calibrateRiskLevel(riskScore);
+  const readiness_score = Math.max(5, Math.min(95, 100 - riskScore));
+
+  // 2. Strip any LLM-hallucinated or incompatible universities not in pre-filtered eligible partners
+  const allowedNames = new Set(
+    multiEval.topPartners.map((u) => u.university_name.toLowerCase()),
+  );
+  const filteredMatches = rawB.matched_partner_universities.filter((u) =>
+    allowedNames.has(u.university_name.toLowerCase()),
+  );
+
+  const countryVisaBrief = buildCountryVisaBrief(multiEval.effectiveCountry, visaRule);
+
+  return {
+    ...rawB,
+    visa_risk_score: riskScore,
+    readiness_score,
+    risk_level,
+    budget_math_summary: rawB.budget_math_summary || budgetEval.summary,
+    no_match_guidance:
+      filteredMatches.length === 0 ? rawB.no_match_guidance || multiEval.noMatchGuidance : undefined,
+    matched_partner_universities: filteredMatches,
+    multi_country_comparison: rawB.multi_country_comparison || multiEval.comparison,
+    country_visa_brief: countryVisaBrief,
+  };
 }
 
 async function callGeminiStructured(prompt: string, apiKey: string): Promise<unknown> {
@@ -1267,6 +1598,13 @@ export async function analyzeStudentIntake(params: {
 
   const multiEval = evaluateCountryAndPartners(input, partners, allVisaRules);
   const { effectiveCountry } = multiEval;
+  const levelInfo = detectAcademicLevelInfo(input.highest_qualification, input.target_course_level);
+  const budgetLakhs = parseBudgetLakhs(input.budget_funding || input.english_status_budget);
+  const budgetEval = computeBudgetAnalysis(
+    effectiveCountry,
+    budgetLakhs,
+    multiEval.topPartners[0],
+  );
 
   const visaRule =
     allVisaRules.find((r) => r.country.toLowerCase() === effectiveCountry.toLowerCase()) || null;
@@ -1279,7 +1617,6 @@ export async function analyzeStudentIntake(params: {
     visaRule,
     allVisaRules,
   );
-  const countryVisaBrief = buildCountryVisaBrief(effectiveCountry, visaRule);
 
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
@@ -1290,11 +1627,13 @@ export async function analyzeStudentIntake(params: {
       const parsed = DualAnalysisSchema.parse(raw);
       return {
         output_a: sanitizeOutputA(parsed.output_a, partners),
-        output_b: {
-          ...parsed.output_b,
-          multi_country_comparison: parsed.output_b.multi_country_comparison || multiEval.comparison,
-          country_visa_brief: countryVisaBrief,
-        },
+        output_b: enforcePostLlmGuardrails(
+          parsed.output_b,
+          multiEval,
+          levelInfo,
+          budgetEval,
+          visaRule,
+        ),
         effectiveCountry,
         engine: 'gemini',
       };
@@ -1309,11 +1648,13 @@ export async function analyzeStudentIntake(params: {
       const parsed = DualAnalysisSchema.parse(raw);
       return {
         output_a: sanitizeOutputA(parsed.output_a, partners),
-        output_b: {
-          ...parsed.output_b,
-          multi_country_comparison: parsed.output_b.multi_country_comparison || multiEval.comparison,
-          country_visa_brief: countryVisaBrief,
-        },
+        output_b: enforcePostLlmGuardrails(
+          parsed.output_b,
+          multiEval,
+          levelInfo,
+          budgetEval,
+          visaRule,
+        ),
         effectiveCountry,
         engine: 'openai',
       };

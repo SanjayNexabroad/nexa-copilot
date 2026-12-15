@@ -179,8 +179,11 @@ export interface MultiCountryComparison {
  */
 export interface OutputB {
   visa_risk_score: number;
+  readiness_score?: number;
   risk_level: RiskLevel;
   risk_score_explanation?: string;
+  budget_math_summary?: string;
+  no_match_guidance?: string;
   profile_snapshot: string;
   multi_country_comparison?: MultiCountryComparison;
   senior_red_flag_alerts?: Array<{

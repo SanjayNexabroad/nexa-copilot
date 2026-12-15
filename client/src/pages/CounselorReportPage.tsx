@@ -114,7 +114,11 @@ export function CounselorReportPage() {
             </div>
 
             <div className="flex flex-col items-start gap-2 sm:items-end">
-              <RiskBadge level={output_b.risk_level} score={output_b.visa_risk_score} />
+              <RiskBadge
+                level={output_b.risk_level}
+                score={output_b.visa_risk_score}
+                readinessScore={output_b.readiness_score}
+              />
               <div className="flex flex-wrap gap-2">
                 <a
                   href={`tel:${report.phone_whatsapp}`}
@@ -145,8 +149,21 @@ export function CounselorReportPage() {
 
           {output_b.risk_score_explanation && (
             <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
-              <span className="font-semibold text-slate-800">Risk Score Breakdown:</span>{' '}
+              <span className="font-semibold text-slate-800">Readiness &amp; Risk Breakdown:</span>{' '}
               {output_b.risk_score_explanation}
+            </div>
+          )}
+
+          {output_b.budget_math_summary && (
+            <div
+              className={`mt-2.5 rounded-lg border px-3.5 py-2 text-xs font-medium ${
+                output_b.budget_math_summary.toLowerCase().includes('shortfall')
+                  ? 'border-rose-200 bg-rose-50 text-rose-800'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              }`}
+            >
+              <span className="font-bold">INR Cost vs. Budget Check:</span>{' '}
+              {output_b.budget_math_summary}
             </div>
           )}
 
@@ -439,10 +456,10 @@ export function CounselorReportPage() {
           </div>
 
           {output_b.matched_partner_universities.length === 0 ? (
-            <p className="mt-3 text-sm text-slate-500">
-              No partner universities uploaded yet for this agency. Upload your Excel sheet in the
-              Admin console to unlock automated high-commission matches.
-            </p>
+            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs leading-relaxed text-amber-950">
+              {output_b.no_match_guidance ||
+                'No compatible partner university matched this exact level & stream in your uploaded Excel sheet.'}
+            </div>
           ) : (
             <div className="mt-4 space-y-3">
               {output_b.matched_partner_universities.map((u, idx) => (

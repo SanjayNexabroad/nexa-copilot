@@ -137,6 +137,12 @@ export function StudentIntakePage() {
     };
   }, [agency_slug]);
 
+  const isTwelfthSelected =
+    /12th|intermediate|high school|mpc|bipc|mec|diploma/i.test(highestQualification) &&
+    !/b\.tech|btech|b\.com|bcom|b\.sc|bsc|bba|bca|bachelor|master|mba/i.test(highestQualification);
+  const isPostgradTarget = /master|msc|m\.sc|ms |mba|pg /i.test(targetCourseLevel);
+  const hasLevelConflict = isTwelfthSelected && isPostgradTarget;
+
   const validateStep = (currentStep: 1 | 2): boolean => {
     setError('');
     if (currentStep === 1) {
@@ -527,6 +533,26 @@ export function StudentIntakePage() {
                       </button>
                     ))}
                   </div>
+                  {hasLevelConflict && (
+                    <div className="mt-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                      <div className="font-bold">
+                        Note: With 12th Grade, a Bachelor&apos;s degree is required before a Master&apos;s/MBA.
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTargetCourseLevel(
+                            /data|cs|it|eng|software/i.test(targetCourseLevel)
+                              ? "Bachelor's in Computer Science / IT"
+                              : "Bachelor's in Business / Management",
+                          )
+                        }
+                        className="mt-2 inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1 font-semibold text-white hover:bg-amber-700"
+                      >
+                        Switch target to Bachelor&apos;s
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
