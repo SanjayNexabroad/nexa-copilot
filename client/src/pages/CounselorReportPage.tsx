@@ -72,6 +72,8 @@ export function CounselorReportPage() {
 
   const { output_b } = report;
   const cleanPhone = report.phone_whatsapp.replace(/[^0-9]/g, '');
+  const studentFirstName = report.student_name.trim().split(/\s+/)[0] || report.student_name;
+  const generalGreeting = `Hi ${studentFirstName}, thanks for completing your study abroad readiness check with ${report.agency_name}. Do you have a few minutes to connect?`;
 
   const crmClipboardText = [
     `Name: ${report.student_name}`,
@@ -128,7 +130,7 @@ export function CounselorReportPage() {
                   Call {report.phone_whatsapp}
                 </a>
                 <a
-                  href={`https://wa.me/${cleanPhone}`}
+                  href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent(generalGreeting)}`}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"

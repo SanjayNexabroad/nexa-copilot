@@ -105,6 +105,7 @@ export const api = {
           whatsappStatus: 'sent' | 'logged_preview' | 'failed';
           emailStatus: 'sent' | 'logged_preview' | 'failed';
           whatsappDeepLink: string;
+          emailMailtoLink: string;
           messagePreview: string;
         };
       }>(`/api/agency/leads/${leadId}/assign`, {

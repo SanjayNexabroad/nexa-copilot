@@ -4,6 +4,7 @@ export interface NotificationResult {
   whatsappStatus: 'sent' | 'logged_preview' | 'failed';
   emailStatus: 'sent' | 'logged_preview' | 'failed';
   whatsappDeepLink: string;
+  emailMailtoLink: string;
   messagePreview: string;
 }
 
@@ -37,6 +38,10 @@ export async function dispatchCounselorHandoff(params: {
 
   const cleanPhone = counselor.whatsapp.replace(/[^0-9]/g, '');
   const whatsappDeepLink = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(messageText)}`;
+  const emailSubject = `New Assigned Lead: ${studentName} (${targetCountry} · ${riskLevel} Risk)`;
+  const emailMailtoLink = `mailto:${encodeURIComponent(counselor.email)}?subject=${encodeURIComponent(
+    emailSubject,
+  )}&body=${encodeURIComponent(messageText)}`;
 
   let whatsappStatus: NotificationResult['whatsappStatus'] = 'logged_preview';
   let emailStatus: NotificationResult['emailStatus'] = 'logged_preview';
@@ -130,6 +135,7 @@ export async function dispatchCounselorHandoff(params: {
     whatsappStatus,
     emailStatus,
     whatsappDeepLink,
+    emailMailtoLink,
     messagePreview: messageText,
   };
 }

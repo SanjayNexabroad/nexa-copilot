@@ -12,6 +12,7 @@ import {
   Inbox,
   Loader2,
   LogOut,
+  Mail,
   MessageSquare,
   Pencil,
   Plus,
@@ -45,6 +46,7 @@ interface HandoffReceipt {
   whatsappStatus: string;
   emailStatus: string;
   whatsappDeepLink: string;
+  emailMailtoLink: string;
 }
 
 function formatLeadTime(iso: string): string {
@@ -290,6 +292,7 @@ export function AdminDashboard() {
         whatsappStatus: res.notification.whatsappStatus,
         emailStatus: res.notification.emailStatus,
         whatsappDeepLink: res.notification.whatsappDeepLink,
+        emailMailtoLink: res.notification.emailMailtoLink,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Assignment failed');
@@ -765,20 +768,37 @@ export function AdminDashboard() {
                     Dispatched {handoffReceipt.leadName} to {handoffReceipt.counselorName}
                   </div>
                   <p className="mt-0.5 text-xs text-emerald-800">
-                    Strict cutoff complete · WhatsApp: {handoffReceipt.whatsappStatus} · Email:{' '}
-                    {handoffReceipt.emailStatus}
+                    WhatsApp:{' '}
+                    {handoffReceipt.whatsappStatus === 'sent'
+                      ? 'Auto-sent via webhook'
+                      : 'Ready (1-click send below)'}{' '}
+                    · Email:{' '}
+                    {handoffReceipt.emailStatus === 'sent'
+                      ? 'Auto-sent'
+                      : 'Ready (1-click email below)'}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <a
-                    href={handoffReceipt.whatsappDeepLink}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                  >
-                    <MessageSquare className="h-3.5 w-3.5" />
-                    Send via WhatsApp
-                  </a>
+                  {handoffReceipt.whatsappStatus !== 'sent' && (
+                    <a
+                      href={handoffReceipt.whatsappDeepLink}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      Send to {handoffReceipt.counselorName} on WhatsApp
+                    </a>
+                  )}
+                  {handoffReceipt.emailStatus !== 'sent' && (
+                    <a
+                      href={handoffReceipt.emailMailtoLink}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      <Mail className="h-3.5 w-3.5" />
+                      Email {handoffReceipt.counselorName}
+                    </a>
+                  )}
                   <a
                     href={handoffReceipt.counselorReportUrl}
                     target="_blank"
