@@ -111,6 +111,11 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ counselorId }),
       }),
+    reanalyzeLead: (leadId: string) =>
+      request<{ lead: StudentReportAdminRow; engine: string }>(
+        `/api/agency/leads/${leadId}/reanalyze`,
+        { method: 'POST' },
+      ),
     visaRules: () => request<{ rules: VisaRule[] }>('/api/agency/visa-rules'),
     refreshVisaRules: () =>
       request<{ updatedCount: number; source: string; refreshedAt: string; rules: VisaRule[] }>(

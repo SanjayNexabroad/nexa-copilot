@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -106,6 +107,8 @@ export function AdminDashboard() {
   const [leadFilter, setLeadFilter] = useState<LeadFilter>('All');
   const [leadSearch, setLeadSearch] = useState('');
   const [assigningLeadId, setAssigningLeadId] = useState<string | null>(null);
+  const [reanalyzingLeadId, setReanalyzingLeadId] = useState<string | null>(null);
+  const [reanalyzeMessage, setReanalyzeMessage] = useState('');
   const [handoffReceipt, setHandoffReceipt] = useState<HandoffReceipt | null>(null);
 
   // Screen 2 Excel sync state
@@ -292,6 +295,24 @@ export function AdminDashboard() {
       setError(err instanceof Error ? err.message : 'Assignment failed');
     } finally {
       setAssigningLeadId(null);
+    }
+  };
+
+  const handleReanalyzeLead = async (lead: StudentReportAdminRow) => {
+    setError('');
+    setReanalyzeMessage('');
+    setReanalyzingLeadId(lead.id);
+    try {
+      const res = await api.agency.reanalyzeLead(lead.id);
+      setLeads((prev) => prev.map((row) => (row.id === lead.id ? res.lead : row)));
+      setReanalyzeMessage(
+        `Re-analyzed ${res.lead.student_name}'s report with the latest guardrails & partner sheet.`,
+      );
+      setTimeout(() => setReanalyzeMessage(''), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Re-analysis failed');
+    } finally {
+      setReanalyzingLeadId(null);
     }
   };
 
@@ -729,6 +750,12 @@ export function AdminDashboard() {
             </div>
           )}
 
+          {reanalyzeMessage && (
+            <div className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs font-semibold text-indigo-800">
+              {reanalyzeMessage}
+            </div>
+          )}
+
           {handoffReceipt && (
             <div className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -969,62 +996,78 @@ export function AdminDashboard() {
                             </td>
 
                             <td className="px-4 py-3.5 text-right">
-                              {lead.status === 'Unassigned' ? (
-                                counselors.length > 0 ? (
-                                  <div className="inline-flex items-center gap-2">
-                                    {assigningLeadId === lead.id && (
-                                      <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
-                                    )}
-                                    <select
-                                      defaultValue=""
-                                      disabled={assigningLeadId === lead.id}
-                                      onChange={(e) => {
-                                        if (e.target.value) {
-                                          void handleAssignImmediate(lead, e.target.value);
-                                        }
-                                      }}
-                                      className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 focus:border-indigo-500 focus:outline-none"
-                                    >
-                                      <option value="" disabled>
-                                        Assign to Counselor ▾
-                                      </option>
-                                      {counselors.map((c) => (
-                                        <option key={c.id} value={c.id}>
-                                          {c.name}
+                              <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                                {lead.status === 'Unassigned' ? (
+                                  counselors.length > 0 ? (
+                                    <div className="inline-flex items-center gap-2">
+                                      {assigningLeadId === lead.id && (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                                      )}
+                                      <select
+                                        defaultValue=""
+                                        disabled={assigningLeadId === lead.id}
+                                        onChange={(e) => {
+                                          if (e.target.value) {
+                                            void handleAssignImmediate(lead, e.target.value);
+                                          }
+                                        }}
+                                        className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 focus:border-indigo-500 focus:outline-none"
+                                      >
+                                        <option value="" disabled>
+                                          Assign to Counselor ▾
                                         </option>
-                                      ))}
-                                    </select>
-                                  </div>
+                                        {counselors.map((c) => (
+                                          <option key={c.id} value={c.id}>
+                                            {c.name}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      onClick={() => setScreen('settings')}
+                                      className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+                                    >
+                                      + Add Counselor
+                                    </button>
+                                  )
                                 ) : (
-                                  <button
-                                    onClick={() => setScreen('settings')}
-                                    className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
-                                  >
-                                    + Add Counselor
-                                  </button>
-                                )
-                              ) : (
-                                <div className="inline-flex flex-col items-end gap-1">
-                                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                                    <CheckCircle2 className="h-3.5 w-3.5" />
-                                    Assigned to {lead.assigned_counselor_name || 'Counselor'}
-                                    {lead.assigned_at
-                                      ? ` (${new Date(lead.assigned_at).toLocaleTimeString([], {
-                                          hour: '2-digit',
-                                          minute: '2-digit',
-                                        })})`
-                                      : ''}
-                                  </span>
-                                  <Link
-                                    to={`/c/${lead.counselor_token}`}
-                                    target="_blank"
-                                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                                  >
-                                    View Cheat Sheet
-                                    <ExternalLink className="h-3 w-3" />
-                                  </Link>
-                                </div>
-                              )}
+                                  <div className="inline-flex flex-col items-end gap-1">
+                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                                      <CheckCircle2 className="h-3.5 w-3.5" />
+                                      Assigned to {lead.assigned_counselor_name || 'Counselor'}
+                                      {lead.assigned_at
+                                        ? ` (${new Date(lead.assigned_at).toLocaleTimeString([], {
+                                            hour: '2-digit',
+                                            minute: '2-digit',
+                                          })})`
+                                        : ''}
+                                    </span>
+                                    <Link
+                                      to={`/c/${lead.counselor_token}`}
+                                      target="_blank"
+                                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      View Cheat Sheet
+                                      <ExternalLink className="h-3 w-3" />
+                                    </Link>
+                                  </div>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void handleReanalyzeLead(lead)}
+                                  disabled={reanalyzingLeadId === lead.id}
+                                  title="Re-run AI evaluation with latest rules & partner sheet"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                                >
+                                  {reanalyzingLeadId === lead.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Sparkles className="h-3 w-3 text-indigo-600" />
+                                  )}
+                                  Re-Analyze
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}

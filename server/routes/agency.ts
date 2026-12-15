@@ -12,6 +12,7 @@ import { generateIntakeQr } from '../services/qr.js';
 import { dispatchCounselorHandoff } from '../services/notifier.js';
 import { refreshGlobalVisaRules } from '../services/visaRuleUpdater.js';
 import { subscribeAgencyEvents } from '../services/realtime.js';
+import { analyzeStudentIntake } from '../services/analyzer.js';
 import type {
   Agency,
   AgencyUpsellServices,
@@ -550,6 +551,158 @@ router.post('/leads/:id/assign', async (req: AuthenticatedRequest, res) => {
   } catch (err) {
     console.error('[agency/leads/assign] error:', err);
     res.status(500).json({ error: 'Failed to assign lead to counselor.' });
+  }
+});
+
+router.post('/leads/:id/reanalyze', async (req: AuthenticatedRequest, res) => {
+  try {
+    const db = await getDb();
+    const agencyId = req.agencyId!;
+    const leadId = req.params.id;
+
+    const [agencyRes, leadRes, allRulesRes, partnersRes] = await Promise.all([
+      db.query<{ name: string; upsell_services: AgencyUpsellServices | null }>(
+        'SELECT name, upsell_services FROM agencies WHERE id = $1 LIMIT 1',
+        [agencyId],
+      ),
+      db.query<{
+        id: string;
+        student_name: string;
+        phone_whatsapp: string;
+        target_country: string;
+        target_course_level: string;
+        highest_qualification: string;
+        percentage_cgpa: string;
+        year_of_passing: number;
+        gap_activity: string;
+        backlogs: number;
+        backlogs_label: string;
+        english_status: string;
+        budget_funding: string;
+        prior_visa_refusal: string;
+        english_status_budget: string;
+        intake_source: 'Desk QR' | 'Web Link';
+        document_excerpt: string;
+      }>(
+        `SELECT id, student_name, phone_whatsapp, target_country, target_course_level,
+                highest_qualification, percentage_cgpa, year_of_passing, gap_activity,
+                backlogs, backlogs_label, english_status, budget_funding,
+                prior_visa_refusal, english_status_budget, intake_source, document_excerpt
+         FROM student_reports
+         WHERE id = $1 AND agency_id = $2
+         LIMIT 1`,
+        [leadId, agencyId],
+      ),
+      db.query<VisaRule>('SELECT * FROM global_visa_rules ORDER BY country ASC'),
+      db.query<PartnerUniversity>(
+        `SELECT id, agency_id, university_name, country, course_level,
+                key_streams, non_relevant_bg_ok,
+                min_percentage::float AS min_percentage, max_backlogs,
+                min_ielts::float AS min_ielts, min_pte, moi_accepted,
+                min_english_score, max_study_gap,
+                annual_tuition_fee, initial_deposit,
+                commission_tier, intake, special_notes, created_at
+         FROM partner_universities
+         WHERE agency_id = $1`,
+        [agencyId],
+      ),
+    ]);
+
+    const agency = agencyRes.rows[0];
+    const row = leadRes.rows[0];
+    if (!agency || !row) {
+      res.status(404).json({ error: 'Lead not found for your agency.' });
+      return;
+    }
+
+    const analysis = await analyzeStudentIntake({
+      input: {
+        name: row.student_name,
+        phone_whatsapp: row.phone_whatsapp,
+        target_country: row.target_country,
+        target_course_level: row.target_course_level || '',
+        highest_qualification: row.highest_qualification,
+        percentage_cgpa: row.percentage_cgpa,
+        year_of_passing: row.year_of_passing,
+        gap_activity: row.gap_activity || '',
+        backlogs: row.backlogs,
+        backlogs_label: row.backlogs_label || String(row.backlogs),
+        english_status: row.english_status || row.english_status_budget,
+        budget_funding: row.budget_funding || '',
+        prior_visa_refusal: row.prior_visa_refusal || 'No',
+        english_status_budget: row.english_status_budget,
+        intake_source: row.intake_source || 'Web Link',
+        document_excerpt: row.document_excerpt || '',
+      },
+      agencyName: agency.name,
+      upsellServices: agency.upsell_services || {
+        ielts_coaching: true,
+        education_loan: true,
+        sop_visa_docs: true,
+        foreign_language: false,
+      },
+      allVisaRules: allRulesRes.rows,
+      partners: partnersRes.rows,
+    });
+
+    await db.query(
+      `UPDATE student_reports
+       SET risk_level = $1,
+           visa_risk_score = $2,
+           output_a = $3::jsonb,
+           output_b = $4::jsonb
+       WHERE id = $5 AND agency_id = $6`,
+      [
+        analysis.output_b.risk_level,
+        Math.round(analysis.output_b.visa_risk_score),
+        JSON.stringify(analysis.output_a),
+        JSON.stringify(analysis.output_b),
+        leadId,
+        agencyId,
+      ],
+    );
+
+    const updatedRes = await db.query<StudentReportAdminRow>(
+      `SELECT sr.id,
+              sr.student_name,
+              sr.phone_whatsapp,
+              sr.target_country,
+              sr.target_course_level,
+              sr.intake_source,
+              sr.risk_level,
+              sr.visa_risk_score,
+              sr.status,
+              sr.assigned_counselor_id,
+              c.name AS assigned_counselor_name,
+              sr.counselor_token,
+              sr.student_token,
+              sr.created_at,
+              sr.assigned_at
+       FROM student_reports sr
+       LEFT JOIN counselors c ON c.id = sr.assigned_counselor_id
+       WHERE sr.id = $1 LIMIT 1`,
+      [leadId],
+    );
+
+    const issues = analysis.output_b.exact_issues || [];
+    const riskSummary =
+      issues.length > 0
+        ? issues
+            .slice(0, 2)
+            .map((i) => i.category)
+            .join(' + ')
+        : 'Clean profile';
+
+    res.json({
+      lead: {
+        ...updatedRes.rows[0],
+        risk_summary: riskSummary,
+      },
+      engine: analysis.engine,
+    });
+  } catch (err) {
+    console.error('[agency/leads/reanalyze] error:', err);
+    res.status(500).json({ error: 'Failed to re-analyze lead.' });
   }
 });
 

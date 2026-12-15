@@ -412,4 +412,14 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
       a.trigger.toLowerCase().includes('self-funded'),
     ),
   );
+
+  // 14. Verify Re-Analyze preserves counselor_token and refreshes report cleanly
+  const reanalyzeRes = await fetch(`${BASE_URL}/api/agency/leads/${sanjayLead.id}/reanalyze`, {
+    method: 'POST',
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(reanalyzeRes.status, 200);
+  const reanalyzeData = await reanalyzeRes.json();
+  assert.equal(reanalyzeData.lead.counselor_token, sanjayLead.counselor_token);
+  assert.notEqual(reanalyzeData.lead.risk_level, 'Low');
 });
