@@ -44,7 +44,9 @@ router.get('/overview', async (req: AuthenticatedRequest, res) => {
 
     const [agencyRes, partnerCountRes, counselorCountRes, leadsCountRes] = await Promise.all([
       db.query<Agency>(
-        'SELECT id, name, slug, email, upsell_services, created_at FROM agencies WHERE id = $1',
+        `SELECT id, name, slug, email, logo_url, branch_whatsapp, crm_webhook_url,
+                monthly_quota, upsell_services, created_at
+         FROM agencies WHERE id = $1`,
         [agencyId],
       ),
       db.query<{ count: string }>(
@@ -55,11 +57,12 @@ router.get('/overview', async (req: AuthenticatedRequest, res) => {
         'SELECT COUNT(*)::text AS count FROM counselors WHERE agency_id = $1',
         [agencyId],
       ),
-      db.query<{ total: string; unassigned: string; assigned: string }>(
+      db.query<{ total: string; unassigned: string; assigned: string; this_month: string }>(
         `SELECT
            COUNT(*)::text AS total,
            COUNT(*) FILTER (WHERE status = 'Unassigned')::text AS unassigned,
-           COUNT(*) FILTER (WHERE status = 'Assigned')::text AS assigned
+           COUNT(*) FILTER (WHERE status = 'Assigned')::text AS assigned,
+           COUNT(*) FILTER (WHERE date_trunc('month', created_at) = date_trunc('month', NOW()))::text AS this_month
          FROM student_reports WHERE agency_id = $1`,
         [agencyId],
       ),
@@ -82,6 +85,8 @@ router.get('/overview', async (req: AuthenticatedRequest, res) => {
         totalLeads: Number(leadsCountRes.rows[0]?.total ?? 0),
         unassignedLeads: Number(leadsCountRes.rows[0]?.unassigned ?? 0),
         assignedLeads: Number(leadsCountRes.rows[0]?.assigned ?? 0),
+        monthlyLeads: Number(leadsCountRes.rows[0]?.this_month ?? 0),
+        monthlyQuota: Number(agency.monthly_quota ?? 500),
       },
     });
   } catch (err) {
@@ -98,7 +103,7 @@ router.get('/template', (_req, res) => {
   );
   res.setHeader(
     'Content-Disposition',
-    'attachment; filename="Nexa-Copilot-Partner-Universities-Template.xlsx"',
+    'attachment; filename="NexaAbroad_University_Template.xlsx"',
   );
   res.send(buffer);
 });
@@ -144,13 +149,16 @@ router.post('/partners/upload', upload.single('file'), async (req: Authenticated
 
     const db = await getDb();
     const agencyId = req.agencyId!;
+    const mode = req.body?.mode === 'append' || req.query?.mode === 'append' ? 'append' : 'replace';
 
-    const inserted = await db.withTransaction(async (tx) => {
-      await tx.query('DELETE FROM partner_universities WHERE agency_id = $1', [agencyId]);
+    const insertedCount = await db.withTransaction(async (tx) => {
+      if (mode === 'replace') {
+        await tx.query('DELETE FROM partner_universities WHERE agency_id = $1', [agencyId]);
+      }
 
-      const rows: PartnerUniversity[] = [];
+      let count = 0;
       for (const u of universities) {
-        const resRow = await tx.query<PartnerUniversity>(
+        await tx.query(
           `INSERT INTO partner_universities (
             id, agency_id, university_name, country, course_level,
             key_streams, non_relevant_bg_ok,
@@ -165,14 +173,7 @@ router.post('/partners/upload', upload.single('file'), async (req: Authenticated
             $13, $14,
             $15, $16,
             $17, $18, $19
-          )
-          RETURNING id, agency_id, university_name, country, course_level,
-                    key_streams, non_relevant_bg_ok,
-                    min_percentage::float AS min_percentage, max_backlogs,
-                    min_ielts::float AS min_ielts, min_pte, moi_accepted,
-                    min_english_score, max_study_gap,
-                    annual_tuition_fee, initial_deposit,
-                    commission_tier, intake, special_notes, created_at`,
+          )`,
           [
             crypto.randomUUID(),
             agencyId,
@@ -195,15 +196,30 @@ router.post('/partners/upload', upload.single('file'), async (req: Authenticated
             u.special_notes,
           ],
         );
-        rows.push(resRow.rows[0]);
+        count += 1;
       }
-      return rows;
+      return count;
     });
 
+    const allRes = await db.query<PartnerUniversity>(
+      `SELECT id, agency_id, university_name, country, course_level,
+              key_streams, non_relevant_bg_ok,
+              min_percentage::float AS min_percentage, max_backlogs,
+              min_ielts::float AS min_ielts, min_pte, moi_accepted,
+              min_english_score, max_study_gap,
+              annual_tuition_fee, initial_deposit,
+              commission_tier, intake, special_notes, created_at
+       FROM partner_universities
+       WHERE agency_id = $1
+       ORDER BY country ASC, university_name ASC`,
+      [agencyId],
+    );
+
     res.json({
-      insertedCount: inserted.length,
+      insertedCount,
       skippedRows,
-      universities: inserted,
+      mode,
+      universities: allRes.rows,
     });
   } catch (err) {
     console.error('[agency/partners/upload] error:', err);
@@ -294,12 +310,14 @@ router.get('/qr', async (req: AuthenticatedRequest, res) => {
 
     const baseUrl = resolveBaseUrl(req);
     const intakeUrl = `${baseUrl}/${agency.slug}`;
-    const qr = await generateIntakeQr(intakeUrl);
+    const qrIntakeUrl = `${intakeUrl}?src=qr`;
+    const qr = await generateIntakeQr(qrIntakeUrl);
 
     res.json({
       agencyName: agency.name,
       agencySlug: agency.slug,
       intakeUrl,
+      qrIntakeUrl,
       ...qr,
     });
   } catch (err) {
@@ -311,11 +329,20 @@ router.get('/qr', async (req: AuthenticatedRequest, res) => {
 router.get('/leads', async (req: AuthenticatedRequest, res) => {
   try {
     const db = await getDb();
-    const result = await db.query<StudentReportAdminRow>(
+    const result = await db.query<
+      StudentReportAdminRow & {
+        output_b?: {
+          exact_issues?: Array<{ category: string }>;
+          senior_red_flag_alerts?: Array<{ trigger: string }>;
+        };
+      }
+    >(
       `SELECT sr.id,
               sr.student_name,
               sr.phone_whatsapp,
               sr.target_country,
+              sr.target_course_level,
+              sr.intake_source,
               sr.risk_level,
               sr.visa_risk_score,
               sr.status,
@@ -324,7 +351,8 @@ router.get('/leads', async (req: AuthenticatedRequest, res) => {
               sr.counselor_token,
               sr.student_token,
               sr.created_at,
-              sr.assigned_at
+              sr.assigned_at,
+              sr.output_b
        FROM student_reports sr
        LEFT JOIN counselors c ON c.id = sr.assigned_counselor_id
        WHERE sr.agency_id = $1
@@ -332,7 +360,23 @@ router.get('/leads', async (req: AuthenticatedRequest, res) => {
       [req.agencyId],
     );
 
-    res.json({ leads: result.rows });
+    const leads: StudentReportAdminRow[] = result.rows.map((row) => {
+      const issues = row.output_b?.exact_issues || [];
+      const riskSummary =
+        issues.length > 0
+          ? issues
+              .slice(0, 2)
+              .map((i) => i.category)
+              .join(' + ')
+          : 'Clean profile';
+      const { output_b: _omit, ...rest } = row;
+      return {
+        ...rest,
+        risk_summary: riskSummary,
+      };
+    });
+
+    res.json({ leads });
   } catch (err) {
     console.error('[agency/leads] error:', err);
     res.status(500).json({ error: 'Failed to fetch incoming leads.' });
@@ -422,6 +466,8 @@ router.post('/leads/:id/assign', async (req: AuthenticatedRequest, res) => {
               sr.student_name,
               sr.phone_whatsapp,
               sr.target_country,
+              sr.target_course_level,
+              sr.intake_source,
               sr.risk_level,
               sr.visa_risk_score,
               sr.status,
@@ -476,6 +522,52 @@ router.put('/services', async (req: AuthenticatedRequest, res) => {
   } catch (err) {
     console.error('[agency/services PUT] error:', err);
     res.status(500).json({ error: 'Failed to save agency service menu.' });
+  }
+});
+
+const AgencyProfileSchema = z.object({
+  name: z.string().trim().min(2, 'Agency name must be at least 2 characters'),
+  logo_url: z.string().max(400000, 'Logo file is too large (max ~250KB)').optional().default(''),
+  branch_whatsapp: z.string().trim().max(40).optional().default(''),
+  crm_webhook_url: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || /^https?:\/\/.+/i.test(v), 'CRM webhook must start with http:// or https://')
+    .optional()
+    .default(''),
+});
+
+router.put('/profile', async (req: AuthenticatedRequest, res) => {
+  try {
+    const parsed = AgencyProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid agency settings.' });
+      return;
+    }
+
+    const db = await getDb();
+    const updated = await db.query<Agency>(
+      `UPDATE agencies
+       SET name = $1,
+           logo_url = $2,
+           branch_whatsapp = $3,
+           crm_webhook_url = $4
+       WHERE id = $5
+       RETURNING id, name, slug, email, logo_url, branch_whatsapp, crm_webhook_url,
+                 monthly_quota, upsell_services, created_at`,
+      [
+        parsed.data.name,
+        parsed.data.logo_url,
+        parsed.data.branch_whatsapp,
+        parsed.data.crm_webhook_url,
+        req.agencyId,
+      ],
+    );
+
+    res.json({ agency: updated.rows[0] });
+  } catch (err) {
+    console.error('[agency/profile PUT] error:', err);
+    res.status(500).json({ error: 'Failed to update agency profile.' });
   }
 });
 

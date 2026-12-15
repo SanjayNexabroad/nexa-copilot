@@ -55,15 +55,19 @@ export const api = {
           totalLeads: number;
           unassignedLeads: number;
           assignedLeads: number;
+          monthlyLeads: number;
+          monthlyQuota: number;
         };
       }>('/api/agency/overview'),
     partners: () => request<{ universities: PartnerUniversity[] }>('/api/agency/partners'),
-    uploadPartners: (file: File) => {
+    uploadPartners: (file: File, mode: 'replace' | 'append' = 'replace') => {
       const form = new FormData();
+      form.append('mode', mode);
       form.append('file', file);
       return request<{
         insertedCount: number;
         skippedRows: number;
+        mode: 'replace' | 'append';
         universities: PartnerUniversity[];
       }>('/api/agency/partners/upload', {
         method: 'POST',
@@ -83,6 +87,7 @@ export const api = {
         agencyName: string;
         agencySlug: string;
         intakeUrl: string;
+        qrIntakeUrl: string;
         pngDataUrl: string;
         svg: string;
       }>('/api/agency/qr'),
@@ -112,17 +117,29 @@ export const api = {
         method: 'PUT',
         body: JSON.stringify(services),
       }),
+    updateProfile: (body: {
+      name: string;
+      logo_url?: string;
+      branch_whatsapp?: string;
+      crm_webhook_url?: string;
+    }) =>
+      request<{ agency: Agency }>('/api/agency/profile', {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
   },
   public: {
     agencyBySlug: (slug: string) =>
-      request<{ agency: { id: string; name: string; slug: string } }>(
-        `/api/public/agency/${encodeURIComponent(slug)}`,
-      ),
-    submitIntake: (
-      slug: string,
-      body: StudentIntakeInput,
-      documentFile?: File | null,
-    ) => {
+      request<{
+        agency: {
+          id: string;
+          name: string;
+          slug: string;
+          logo_url?: string;
+          branch_whatsapp?: string;
+        };
+      }>(`/api/public/agency/${encodeURIComponent(slug)}`),
+    submitIntake: (slug: string, body: StudentIntakeInput, documentFile?: File | null) => {
       if (documentFile) {
         const form = new FormData();
         Object.entries(body).forEach(([k, v]) => {
@@ -132,6 +149,8 @@ export const api = {
         return request<{
           student_token: string;
           agency_name: string;
+          logo_url?: string;
+          branch_whatsapp?: string;
           student_name: string;
           target_country: string;
           output_a: OutputA;
@@ -143,6 +162,8 @@ export const api = {
       return request<{
         student_token: string;
         agency_name: string;
+        logo_url?: string;
+        branch_whatsapp?: string;
         student_name: string;
         target_country: string;
         output_a: OutputA;

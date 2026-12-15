@@ -40,13 +40,20 @@ const IntakeSchema = z.object({
   budget_funding: z.string().trim().optional().default(''),
   prior_visa_refusal: z.string().trim().optional().default('No'),
   english_status_budget: z.string().trim().optional().default(''),
+  intake_source: z.enum(['Desk QR', 'Web Link']).optional().default('Web Link'),
 });
 
 router.get('/agency/:slug', async (req, res) => {
   try {
     const db = await getDb();
-    const result = await db.query<{ id: string; name: string; slug: string }>(
-      'SELECT id, name, slug FROM agencies WHERE slug = $1 LIMIT 1',
+    const result = await db.query<{
+      id: string;
+      name: string;
+      slug: string;
+      logo_url: string;
+      branch_whatsapp: string;
+    }>(
+      'SELECT id, name, slug, logo_url, branch_whatsapp FROM agencies WHERE slug = $1 LIMIT 1',
       [req.params.slug.toLowerCase()],
     );
     const agency = result.rows[0];
@@ -102,9 +109,13 @@ router.post('/agency/:slug/intake', upload.single('document'), async (req, res) 
       id: string;
       name: string;
       slug: string;
+      logo_url: string;
+      branch_whatsapp: string;
+      crm_webhook_url: string;
       upsell_services: AgencyUpsellServices | null;
     }>(
-      'SELECT id, name, slug, upsell_services FROM agencies WHERE slug = $1 LIMIT 1',
+      `SELECT id, name, slug, logo_url, branch_whatsapp, crm_webhook_url, upsell_services
+       FROM agencies WHERE slug = $1 LIMIT 1`,
       [req.params.slug.toLowerCase()],
     );
     const agency = agencyRes.rows[0];
@@ -153,14 +164,14 @@ router.post('/agency/:slug/intake', upload.single('document'), async (req, res) 
         highest_qualification, percentage_cgpa, year_of_passing, gap_activity,
         backlogs, backlogs_label, english_status, budget_funding,
         prior_visa_refusal, english_status_budget, document_excerpt,
-        risk_level, visa_risk_score, output_a, output_b, status
+        risk_level, visa_risk_score, intake_source, output_a, output_b, status
       ) VALUES (
         $1, $2, $3, $4,
         $5, $6, $7, $8,
         $9, $10, $11, $12,
         $13, $14, $15, $16,
         $17, $18, $19,
-        $20, $21, $22::jsonb, $23::jsonb, 'Unassigned'
+        $20, $21, $22, $23::jsonb, $24::jsonb, 'Unassigned'
       )`,
       [
         reportId,
@@ -184,14 +195,39 @@ router.post('/agency/:slug/intake', upload.single('document'), async (req, res) 
         documentExcerpt,
         analysis.output_b.risk_level,
         Math.round(analysis.output_b.visa_risk_score),
+        raw.intake_source || 'Web Link',
         JSON.stringify(analysis.output_a),
         JSON.stringify(analysis.output_b),
       ],
     );
 
+    // Optional CRM Webhook dispatch (LeadSquared / Zoho / Meritto) — non-blocking
+    if (agency.crm_webhook_url) {
+      const baseUrl = process.env.APP_BASE_URL?.trim().replace(/\/+$/, '') || '';
+      void fetch(agency.crm_webhook_url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event: 'lead.evaluated',
+          agency_name: agency.name,
+          intake_source: raw.intake_source || 'Web Link',
+          student_name: input.name,
+          phone_whatsapp: input.phone_whatsapp,
+          target_country: input.target_country,
+          target_course_level: input.target_course_level,
+          risk_level: analysis.output_b.risk_level,
+          visa_risk_score: analysis.output_b.visa_risk_score,
+          counselor_report_url: baseUrl ? `${baseUrl}/c/${counselorToken}` : `/c/${counselorToken}`,
+          student_report_url: baseUrl ? `${baseUrl}/s/${studentToken}` : `/s/${studentToken}`,
+        }),
+      }).catch((err) => console.warn('[public/intake] CRM webhook failed:', err));
+    }
+
     res.status(201).json({
       student_token: studentToken,
       agency_name: agency.name,
+      logo_url: agency.logo_url || '',
+      branch_whatsapp: agency.branch_whatsapp || '',
       student_name: input.name,
       target_country: input.target_country,
       output_a: analysis.output_a,
@@ -207,12 +243,16 @@ router.get('/student-report/:token', async (req, res) => {
     const db = await getDb();
     const result = await db.query<{
       agency_name: string;
+      logo_url: string;
+      branch_whatsapp: string;
       student_name: string;
       target_country: string;
       created_at: string;
       output_a: OutputA;
     }>(
       `SELECT a.name AS agency_name,
+              a.logo_url,
+              a.branch_whatsapp,
               sr.student_name,
               sr.target_country,
               sr.created_at,

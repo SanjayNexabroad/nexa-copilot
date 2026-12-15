@@ -101,7 +101,7 @@ router.post('/signup', async (req, res) => {
     }>(
       `INSERT INTO agencies (id, name, slug, email, password_hash)
        VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, name, slug, email, upsell_services, created_at`,
+       RETURNING id, name, slug, email, logo_url, branch_whatsapp, crm_webhook_url, monthly_quota, upsell_services, created_at`,
       [id, name, slug, email, passwordHash],
     );
 
@@ -133,10 +133,14 @@ router.post('/login', async (req, res) => {
       slug: string;
       email: string;
       password_hash: string;
+      logo_url: string;
+      branch_whatsapp: string;
+      crm_webhook_url: string;
+      monthly_quota: number;
       upsell_services: unknown;
       created_at: string;
     }>(
-      'SELECT id, name, slug, email, password_hash, upsell_services, created_at FROM agencies WHERE email = $1 LIMIT 1',
+      'SELECT id, name, slug, email, password_hash, logo_url, branch_whatsapp, crm_webhook_url, monthly_quota, upsell_services, created_at FROM agencies WHERE email = $1 LIMIT 1',
       [email],
     );
 
@@ -155,6 +159,10 @@ router.post('/login', async (req, res) => {
         name: row.name,
         slug: row.slug,
         email: row.email,
+        logo_url: row.logo_url,
+        branch_whatsapp: row.branch_whatsapp,
+        crm_webhook_url: row.crm_webhook_url,
+        monthly_quota: row.monthly_quota,
         upsell_services: row.upsell_services,
         created_at: row.created_at,
       },
@@ -178,11 +186,16 @@ router.get('/me', requireAgencyAdmin, async (req: AuthenticatedRequest, res) => 
       name: string;
       slug: string;
       email: string;
+      logo_url: string;
+      branch_whatsapp: string;
+      crm_webhook_url: string;
+      monthly_quota: number;
       upsell_services: unknown;
       created_at: string;
-    }>('SELECT id, name, slug, email, upsell_services, created_at FROM agencies WHERE id = $1 LIMIT 1', [
-      req.agencyId,
-    ]);
+    }>(
+      'SELECT id, name, slug, email, logo_url, branch_whatsapp, crm_webhook_url, monthly_quota, upsell_services, created_at FROM agencies WHERE id = $1 LIMIT 1',
+      [req.agencyId],
+    );
 
     const agency = result.rows[0];
     if (!agency) {

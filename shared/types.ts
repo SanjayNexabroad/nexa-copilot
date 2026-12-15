@@ -13,6 +13,10 @@ export interface Agency {
   name: string;
   slug: string;
   email: string;
+  logo_url?: string;
+  branch_whatsapp?: string;
+  crm_webhook_url?: string;
+  monthly_quota?: number;
   upsell_services?: AgencyUpsellServices;
   created_at: string;
 }
@@ -82,6 +86,7 @@ export interface StudentIntakeInput {
   budget_funding: string;
   prior_visa_refusal: string;
   english_status_budget: string;
+  intake_source?: 'Desk QR' | 'Web Link';
   document_excerpt?: string;
 }
 
@@ -179,8 +184,11 @@ export interface StudentReportAdminRow {
   student_name: string;
   phone_whatsapp: string;
   target_country: string;
+  target_course_level?: string;
+  intake_source?: string;
   risk_level: RiskLevel;
   visa_risk_score: number;
+  risk_summary?: string;
   status: LeadStatus;
   assigned_counselor_id: string | null;
   assigned_counselor_name: string | null;
@@ -192,6 +200,8 @@ export interface StudentReportAdminRow {
 
 export interface StudentPublicReport {
   agency_name: string;
+  logo_url?: string;
+  branch_whatsapp?: string;
   student_name: string;
   target_country: string;
   created_at: string;

@@ -117,6 +117,24 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   });
   assert.equal(svcRes.status, 200);
 
+  // 3c. Update Agency Profile & Branding (Logo, Branch WhatsApp, CRM Webhook)
+  const profileRes = await fetch(`${BASE_URL}/api/agency/profile`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: sessionCookie,
+    },
+    body: JSON.stringify({
+      name: 'Apex Overseas Education',
+      logo_url: '',
+      branch_whatsapp: '+919900112233',
+      crm_webhook_url: '',
+    }),
+  });
+  assert.equal(profileRes.status, 200);
+  const profileData = await profileRes.json();
+  assert.equal(profileData.agency.branch_whatsapp, '+919900112233');
+
   // 4. Add Counselor (Zero Passwords)
   const counselorRes = await fetch(`${BASE_URL}/api/agency/counselors`, {
     method: 'POST',
@@ -140,9 +158,10 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   assert.equal(qrRes.status, 200);
   const qrData = await qrRes.json();
   assert.equal(qrData.intakeUrl, `${BASE_URL}/apex-overseas`);
+  assert.equal(qrData.qrIntakeUrl, `${BASE_URL}/apex-overseas?src=qr`);
   assert.ok(qrData.pngDataUrl.startsWith('data:image/png;base64,'));
 
-  // 6. Student Zero-Login 10-Field Intake Submission (including hidden triggers)
+  // 6. Student Zero-Login 10-Field Intake Submission (including hidden triggers + Desk QR source)
   const intakeRes = await fetch(`${BASE_URL}/api/public/agency/apex-overseas/intake`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -161,6 +180,7 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
       budget_funding: 'Need 100% Education Loan | Budget ₹15–25L',
       prior_visa_refusal: 'Yes (Canada 2024)',
       english_status_budget: 'Not Taken Yet | Need 100% Education Loan | Budget ₹15–25L',
+      intake_source: 'Desk QR',
     }),
   });
   assert.equal(intakeRes.status, 201);
@@ -181,8 +201,17 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   assert.equal(studentReportRes.status, 200);
   const studentReportData = await studentReportRes.json();
   assert.equal(studentReportData.report.output_b, undefined);
+  assert.equal(studentReportData.report.branch_whatsapp, '+919900112233');
 
-  // 8. Admin Leads Table & 1-Click Assignment Cutoff
+  // 8. Admin Overview Quota & Leads Table & 1-Click Assignment Cutoff
+  const overviewRes = await fetch(`${BASE_URL}/api/agency/overview`, {
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(overviewRes.status, 200);
+  const overviewData = await overviewRes.json();
+  assert.equal(overviewData.stats.monthlyLeads, 1);
+  assert.equal(overviewData.stats.monthlyQuota, 500);
+
   const leadsRes = await fetch(`${BASE_URL}/api/agency/leads`, {
     headers: { Cookie: sessionCookie },
   });
@@ -190,6 +219,7 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   const { leads } = await leadsRes.json();
   assert.equal(leads.length, 1);
   assert.equal(leads[0].status, 'Unassigned');
+  assert.equal(leads[0].intake_source, 'Desk QR');
 
   const assignRes = await fetch(`${BASE_URL}/api/agency/leads/${leads[0].id}/assign`, {
     method: 'POST',
