@@ -128,10 +128,16 @@ export function CounselorReportPage() {
             </div>
           )}
 
-          {/* 8-Field Raw Data Grid */}
+          {/* 10-Field Raw Data Grid */}
           <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4 text-xs sm:grid-cols-4">
             <div>
-              <span className="text-slate-500">Qualification</span>
+              <span className="text-slate-500">Target Course &amp; Level</span>
+              <div className="mt-0.5 font-semibold text-slate-900">
+                {report.target_course_level || 'Not specified'}
+              </div>
+            </div>
+            <div>
+              <span className="text-slate-500">Qualification &amp; Stream</span>
               <div className="mt-0.5 font-semibold text-slate-900">
                 {report.highest_qualification}
               </div>
@@ -141,19 +147,83 @@ export function CounselorReportPage() {
               <div className="mt-0.5 font-semibold text-slate-900">{report.percentage_cgpa}</div>
             </div>
             <div>
-              <span className="text-slate-500">Passing Year &amp; Backlogs</span>
+              <span className="text-slate-500">Total Backlogs</span>
               <div className="mt-0.5 font-semibold text-slate-900">
-                {report.year_of_passing} · {report.backlogs} backlogs
+                {report.backlogs_label || report.backlogs}
               </div>
             </div>
             <div>
-              <span className="text-slate-500">English &amp; Budget</span>
+              <span className="text-slate-500">Passing Year &amp; Activity</span>
               <div className="mt-0.5 font-semibold text-slate-900">
-                {report.english_status_budget}
+                {report.year_of_passing}
+                {report.gap_activity ? ` · ${report.gap_activity}` : ''}
+              </div>
+            </div>
+            <div>
+              <span className="text-slate-500">English Status</span>
+              <div className="mt-0.5 font-semibold text-slate-900">
+                {report.english_status || report.english_status_budget}
+              </div>
+            </div>
+            <div>
+              <span className="text-slate-500">Budget &amp; Funding</span>
+              <div className="mt-0.5 font-semibold text-slate-900">
+                {report.budget_funding || 'See English/Budget'}
+              </div>
+            </div>
+            <div>
+              <span className="text-slate-500">Prior Visa Refusals</span>
+              <div
+                className={`mt-0.5 font-semibold ${
+                  report.prior_visa_refusal?.toLowerCase().startsWith('yes')
+                    ? 'text-rose-700'
+                    : 'text-slate-900'
+                }`}
+              >
+                {report.prior_visa_refusal || 'No'}
               </div>
             </div>
           </div>
+
+          {report.document_excerpt && (
+            <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
+              <div className="font-bold text-slate-800">
+                Extracted Resume / Marksheet Highlights
+              </div>
+              <p className="mt-1 line-clamp-4 leading-relaxed">{report.document_excerpt}</p>
+            </div>
+          )}
         </div>
+
+        {/* Senior Red-Flag Alerts (Hidden Rejection Triggers) */}
+        {output_b.senior_red_flag_alerts && output_b.senior_red_flag_alerts.length > 0 && (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-6 shadow-sm">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-rose-600" />
+              <h2 className="font-display text-base font-bold text-rose-950">
+                Hidden Rejection Triggers Detected (Don&apos;t Make These Rookie Mistakes)
+              </h2>
+            </div>
+            <div className="mt-4 space-y-3">
+              {output_b.senior_red_flag_alerts.map((alert, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-xl border border-rose-200 bg-white p-4 text-xs"
+                >
+                  <div className="font-bold text-rose-800">Trigger: {alert.trigger}</div>
+                  <div className="mt-1.5 text-slate-600">
+                    <span className="font-semibold text-slate-800">What a fresher misses:</span>{' '}
+                    {alert.fresher_mistake}
+                  </div>
+                  <div className="mt-2 rounded-lg bg-indigo-50 p-2.5 text-indigo-950">
+                    <span className="font-semibold text-indigo-700">What to say instead:</span>{' '}
+                    {alert.senior_counselor_move}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Live Country Visa & Policy Brief */}
         {output_b.country_visa_brief && (

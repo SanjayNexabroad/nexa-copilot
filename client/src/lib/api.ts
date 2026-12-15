@@ -112,8 +112,29 @@ export const api = {
       request<{ agency: { id: string; name: string; slug: string } }>(
         `/api/public/agency/${encodeURIComponent(slug)}`,
       ),
-    submitIntake: (slug: string, body: StudentIntakeInput) =>
-      request<{
+    submitIntake: (
+      slug: string,
+      body: StudentIntakeInput,
+      documentFile?: File | null,
+    ) => {
+      if (documentFile) {
+        const form = new FormData();
+        Object.entries(body).forEach(([k, v]) => {
+          if (v !== undefined && v !== null) form.append(k, String(v));
+        });
+        form.append('document', documentFile);
+        return request<{
+          student_token: string;
+          agency_name: string;
+          student_name: string;
+          target_country: string;
+          output_a: OutputA;
+        }>(`/api/public/agency/${encodeURIComponent(slug)}/intake`, {
+          method: 'POST',
+          body: form,
+        });
+      }
+      return request<{
         student_token: string;
         agency_name: string;
         student_name: string;
@@ -122,7 +143,8 @@ export const api = {
       }>(`/api/public/agency/${encodeURIComponent(slug)}/intake`, {
         method: 'POST',
         body: JSON.stringify(body),
-      }),
+      });
+    },
     studentReport: (token: string) =>
       request<{ report: StudentPublicReport }>(
         `/api/public/student-report/${encodeURIComponent(token)}`,

@@ -22,6 +22,15 @@ const OutputBSchema = z.object({
   risk_level: z.enum(['Low', 'Medium', 'High']),
   risk_score_explanation: z.string().min(1),
   profile_snapshot: z.string().min(1),
+  senior_red_flag_alerts: z
+    .array(
+      z.object({
+        trigger: z.string().min(1),
+        fresher_mistake: z.string().min(1),
+        senior_counselor_move: z.string().min(1),
+      }),
+    )
+    .optional(),
   exact_issues: z.array(
     z.object({
       category: z.enum([
@@ -91,20 +100,22 @@ function parsePercentageEquivalent(raw: string): number {
 function parseEnglishDetails(raw: string): {
   hasScore: boolean;
   ieltsEq: number;
-  mentionsLowBudget: boolean;
+  isMoi: boolean;
 } {
   const lower = raw.toLowerCase();
+  const isMoi = lower.includes('moi');
   const hasPending =
     lower.includes('not taken') ||
     lower.includes('pending') ||
     lower.includes('planning') ||
     lower.includes('none') ||
     lower.includes('no ielts') ||
-    lower.includes('moi');
+    isMoi;
 
   let ieltsEq = 0;
   const ieltsMatch = lower.match(/ielts\s*[:\-]?\s*(\d(?:\.\d)?)/);
   const pteMatch = lower.match(/pte\s*[:\-]?\s*(\d{2})/);
+  const toeflMatch = lower.match(/toefl\s*[:\-]?\s*(\d{2,3})/);
   const duolingoMatch = lower.match(/(?:det|duolingo)\s*[:\-]?\s*(\d{2,3})/);
 
   if (ieltsMatch) {
@@ -112,6 +123,9 @@ function parseEnglishDetails(raw: string): {
   } else if (pteMatch) {
     const pte = Number(pteMatch[1]);
     ieltsEq = pte >= 65 ? 7.0 : pte >= 58 ? 6.5 : pte >= 50 ? 6.0 : 5.5;
+  } else if (toeflMatch) {
+    const t = Number(toeflMatch[1]);
+    ieltsEq = t >= 95 ? 7.0 : t >= 80 ? 6.5 : t >= 70 ? 6.0 : 5.5;
   } else if (duolingoMatch) {
     const det = Number(duolingoMatch[1]);
     ieltsEq = det >= 120 ? 6.5 : det >= 105 ? 6.0 : 5.5;
@@ -120,23 +134,151 @@ function parseEnglishDetails(raw: string): {
     if (genericBand) ieltsEq = Number(genericBand[1]);
   }
 
-  const mentionsLowBudget =
-    lower.includes('loan') ||
-    lower.includes('budget tight') ||
-    lower.includes('scholarship') ||
-    lower.includes('10l') ||
-    lower.includes('12l') ||
-    lower.includes('15l');
+  return { hasScore: ieltsEq > 0, ieltsEq, isMoi };
+}
 
+function detectStreamMismatch(qualification: string, targetCourse: string): {
+  mismatch: boolean;
+  reason: string;
+} {
+  const q = qualification.toLowerCase();
+  const c = targetCourse.toLowerCase();
+  if (!c) return { mismatch: false, reason: '' };
+
+  const isTechCourse =
+    c.includes('data science') ||
+    c.includes('computer') ||
+    c.includes('ai') ||
+    c.includes('software') ||
+    c.includes('cyber') ||
+    c.includes('engineering');
+  const isTechBackground =
+    q.includes('b.tech') ||
+    q.includes('btech') ||
+    q.includes('b.e') ||
+    q.includes('bca') ||
+    q.includes('bsc') ||
+    q.includes('cs') ||
+    q.includes('it') ||
+    q.includes('engineering') ||
+    q.includes('mpc') ||
+    q.includes('science');
+
+  const isCommerceArtsBg =
+    q.includes('b.com') ||
+    q.includes('bcom') ||
+    q.includes('bba') ||
+    q.includes('ba ') ||
+    q.includes('arts') ||
+    q.includes('commerce') ||
+    q.includes('humanities') ||
+    q.includes('mec') ||
+    q.includes('cec');
+
+  if (isTechCourse && isCommerceArtsBg && !isTechBackground) {
+    return {
+      mismatch: true,
+      reason: `Transitioning from "${qualification}" into "${targetCourse}" is a cross-stream jump.`,
+    };
+  }
+
+  const isHealthcareCourse =
+    c.includes('nursing') || c.includes('public health') || c.includes('pharma') || c.includes('bio');
+  const isBioBg =
+    q.includes('bio') || q.includes('bipc') || q.includes('nursing') || q.includes('pharma') || q.includes('mbbs') || q.includes('bsc');
+  if (isHealthcareCourse && !isBioBg && (isCommerceArtsBg || q.includes('mechanical') || q.includes('civil'))) {
+    return {
+      mismatch: true,
+      reason: `Moving from "${qualification}" to "${targetCourse}" requires healthcare/science prerequisite justification.`,
+    };
+  }
+
+  if (c.includes('mba') && (q.includes('b.tech') || q.includes('mechanical') || q.includes('civil') || q.includes('b.e'))) {
+    return {
+      mismatch: true,
+      reason: `Technical graduate ("${qualification}") applying for "${targetCourse}" needs management/leadership progression proof.`,
+    };
+  }
+
+  return { mismatch: false, reason: '' };
+}
+
+function detectUnexplainedGap(studyGap: number, gapActivity: string): {
+  unexplained: boolean;
+  isWorking: boolean;
+} {
+  const act = gapActivity.toLowerCase();
+  const isWorking =
+    act.includes('work') ||
+    act.includes('job') ||
+    act.includes('employ') ||
+    act.includes('it ') ||
+    act.includes('business') ||
+    act.includes('intern');
+  const isIdleOrExam =
+    act.includes('unemployed') ||
+    act.includes('no job') ||
+    act.includes('exam') ||
+    act.includes('preparing') ||
+    act.includes('break') ||
+    act.includes('gap') ||
+    act === '';
   return {
-    hasScore: ieltsEq > 0,
-    ieltsEq,
-    mentionsLowBudget,
+    unexplained: studyGap >= 2 && (isIdleOrExam || !isWorking),
+    isWorking,
+  };
+}
+
+function detectBudgetConstraints(budgetFunding: string): {
+  needsLoan: boolean;
+  tightBudget: boolean;
+} {
+  const lower = budgetFunding.toLowerCase();
+  return {
+    needsLoan: lower.includes('loan'),
+    tightBudget: lower.includes('under') || lower.includes('15l') || lower.includes('15-25') || lower.includes('15–25'),
+  };
+}
+
+function detectPriorRefusal(priorRefusal: string): boolean {
+  const lower = priorRefusal.trim().toLowerCase();
+  return lower.startsWith('yes') || lower.includes('refus') || lower.includes('reject');
+}
+
+function pickEffectiveCountry(
+  targetCountry: string,
+  partners: PartnerUniversity[],
+  allRules: VisaRule[],
+  studyGap: number,
+  backlogs: number,
+  hasRefusal: boolean,
+): { effectiveCountry: string; isOpenToSuggestions: boolean } {
+  const isOpen =
+    targetCountry.toLowerCase().includes('open') || targetCountry.toLowerCase().includes('suggest');
+  if (!isOpen) {
+    return { effectiveCountry: targetCountry, isOpenToSuggestions: false };
+  }
+
+  // Recommend safest best-fit country based on partner availability + gap/backlog/refusal profile
+  const partnerCountries = new Set(partners.map((p) => p.country));
+  if (hasRefusal || studyGap >= 3 || backlogs >= 6) {
+    if (partnerCountries.has('UK') || allRules.some((r) => r.country === 'UK')) {
+      return { effectiveCountry: 'UK', isOpenToSuggestions: true };
+    }
+    if (partnerCountries.has('Germany')) {
+      return { effectiveCountry: 'Germany', isOpenToSuggestions: true };
+    }
+  }
+  const firstPartnerCountry = partners[0]?.country;
+  return {
+    effectiveCountry: firstPartnerCountry || 'UK',
+    isOpenToSuggestions: true,
   };
 }
 
 function scorePartnerUniversities(
   input: StudentIntakeInput,
+  effectiveCountry: string,
   partners: PartnerUniversity[],
 ): Array<
   PartnerUniversity & {
@@ -150,9 +292,11 @@ function scorePartnerUniversities(
   const pct = parsePercentageEquivalent(input.percentage_cgpa);
 
   const countryMatches = partners.filter(
-    (u) => u.country.toLowerCase() === input.target_country.trim().toLowerCase(),
+    (u) => u.country.toLowerCase() === effectiveCountry.trim().toLowerCase(),
   );
   const pool = countryMatches.length > 0 ? countryMatches : partners;
+
+  const targetLevelLower = (input.target_course_level || '').toLowerCase();
 
   const scored = pool.map((u) => {
     let score = 100;
@@ -163,13 +307,13 @@ function scorePartnerUniversities(
     } else {
       const diff = Number(u.min_percentage) - pct;
       score -= Math.min(40, diff * 3);
-      notes.push(`${diff}% below ${u.min_percentage}% threshold (check waiver/pathway)`);
+      notes.push(`${diff}% below ${u.min_percentage}% threshold (check pathway/waiver)`);
     }
 
     if (input.backlogs <= u.max_backlogs) {
       notes.push(`Backlogs (${input.backlogs}) within max ${u.max_backlogs}`);
     } else {
-      score -= 25;
+      score -= 30;
       notes.push(`Backlogs (${input.backlogs}) exceed cap of ${u.max_backlogs}`);
     }
 
@@ -178,6 +322,12 @@ function scorePartnerUniversities(
     } else {
       score -= 20;
       notes.push(`Gap (${studyGap}y) exceeds ${u.max_study_gap}y standard limit`);
+    }
+
+    if (targetLevelLower.includes('master') || targetLevelLower.includes('mba') || targetLevelLower.includes('ms')) {
+      if (u.course_level.toLowerCase().includes('master')) score += 5;
+    } else if (targetLevelLower.includes('bachelor') || targetLevelLower.includes('ug')) {
+      if (u.course_level.toLowerCase().includes('bachelor')) score += 5;
     }
 
     if (
@@ -246,170 +396,220 @@ function sanitizeOutputA(outputA: OutputA, partners: PartnerUniversity[]): Outpu
 function buildDeterministicAnalysis(
   input: StudentIntakeInput,
   agencyName: string,
+  effectiveCountry: string,
+  isOpenToSuggestions: boolean,
   visaRule: VisaRule | null,
   partners: PartnerUniversity[],
 ): { output_a: OutputA; output_b: OutputB } {
   const currentYear = new Date().getFullYear();
   const studyGap = Math.max(0, currentYear - input.year_of_passing);
   const pct = parsePercentageEquivalent(input.percentage_cgpa);
-  const english = parseEnglishDetails(input.english_status_budget);
+  const english = parseEnglishDetails(input.english_status || input.english_status_budget);
+  const gapCheck = detectUnexplainedGap(studyGap, input.gap_activity || '');
+  const streamCheck = detectStreamMismatch(input.highest_qualification, input.target_course_level);
+  const budgetCheck = detectBudgetConstraints(input.budget_funding || input.english_status_budget);
+  const hasRefusal = detectPriorRefusal(input.prior_visa_refusal || 'No');
 
   let riskScore = 15;
   const riskFactors: string[] = [];
   const issues: OutputB['exact_issues'] = [];
   const fixes: OutputB['exact_fixes_and_upsells'] = [];
+  const seniorAlerts: NonNullable<OutputB['senior_red_flag_alerts']> = [];
 
   const minCountryPct = visaRule ? Number(visaRule.min_academic_pct) : 58;
   const maxCountryGap = visaRule ? visaRule.max_recommended_gap_years : 4;
   const minIelts = visaRule ? Number(visaRule.typical_ielts_min) : 6.0;
 
   if (pct < minCountryPct) {
-    riskScore += 25;
-    riskFactors.push(`+25 academic below ${minCountryPct}%`);
+    riskScore += 22;
+    riskFactors.push(`+22 academic below ${minCountryPct}%`);
     issues.push({
       category: 'Academic',
       severity: 'High',
-      detail: `Academic score (~${pct}% from "${input.percentage_cgpa}") is below the typical ${minCountryPct}% benchmark for ${input.target_country}.`,
+      detail: `Academic score (~${pct}% from "${input.percentage_cgpa}") is below the typical ${minCountryPct}% benchmark for ${effectiveCountry}.`,
       visa_officer_impact:
         'Admissions and visa officers may question academic preparedness for direct degree entry.',
     });
     fixes.push({
       action_item:
-        'Pitch pathway/pre-masters entry or flexible-criteria partner universities from our sheet.',
+        'Pitch pre-masters / pathway entry or flexible-criteria partner universities from our sheet.',
       required_documents: [
-        'All semester/year transcripts & provisional degree certificate',
-        'Strong academic SOP explaining subject strengths',
+        'All semester transcripts & degree certificate',
+        'Strong academic SOP highlighting core subjects',
       ],
       upsell_opportunity: 'SOP & Academic Justification Package + Pathway Admissions Filing',
     });
   } else if (pct < 65) {
-    riskScore += 10;
-    riskFactors.push('+10 borderline academic percentage');
-    issues.push({
-      category: 'Academic',
-      severity: 'Medium',
-      detail: `Borderline academic average (~${pct}%) narrows competitive scholarship and selective university options.`,
-      visa_officer_impact:
-        'Acceptable for partner universities, though high-tier institutions will reject without strong progression.',
-    });
+    riskScore += 8;
+    riskFactors.push('+8 borderline academic percentage');
   }
 
-  if (studyGap > maxCountryGap) {
-    riskScore += 25;
-    riskFactors.push(`+25 study gap (${studyGap}y > ${maxCountryGap}y)`);
+  if (studyGap >= 2 && gapCheck.unexplained) {
+    riskScore += 22;
+    riskFactors.push(`+22 ${studyGap}y gap (${input.gap_activity || 'unexplained'})`);
     issues.push({
       category: 'Study Gap',
       severity: 'High',
-      detail: `${studyGap}-year gap since ${input.year_of_passing} exceeds ${input.target_country}'s recommended ${maxCountryGap}-year threshold.`,
+      detail: `${studyGap}-year gap since ${input.year_of_passing} (${input.gap_activity || 'no verifiable employment'}) is a top refusal trigger in Canada, Australia & UK.`,
       visa_officer_impact:
-        'Primary trigger for credibility interviews and Genuine Student / SOP scrutiny if unexplained.',
+        'Visa officer will suspect non-genuine student intent without verifiable salary slips, tax filings, or skill documentation.',
     });
     fixes.push({
       action_item:
-        'Build a month-by-month gap timeline backed by verifiable work, internship, or certification records.',
+        'Steer away from rigid public universities in AU/CA; pitch gap-tolerant UK/partner universities + build documented skill/internship timeline.',
       required_documents: [
-        'Experience letters on company letterhead + salary slips / bank credits',
-        'Relieving letter or freelance/business registration proof',
+        'Verifiable work/internship letters + bank salary credits (if any)',
+        'Skill certifications / exam prep timeline for SOP',
       ],
-      upsell_opportunity: 'Visa Credibility & Gap Justification Documentation Service',
+      upsell_opportunity: 'Gap Justification SOP + Mock Credibility Interview Prep',
     });
-  } else if (studyGap >= 2) {
-    riskScore += 10;
-    riskFactors.push(`+10 moderate study gap (${studyGap}y)`);
+    seniorAlerts.push({
+      trigger: `Passed ${input.year_of_passing} (${studyGap}y gap) — ${input.gap_activity || 'No full-time work'}`,
+      fresher_mistake: 'Promises admission anywhere without checking visa gap scrutiny.',
+      senior_counselor_move:
+        `"Because you have a ${studyGap}-year gap, we should avoid strict public universities in Australia/Canada and target gap-friendly partner universities in ${effectiveCountry}—plus we'll structure your SOP around your skill-building."`,
+    });
+  } else if (studyGap > maxCountryGap) {
+    riskScore += 15;
+    riskFactors.push(`+15 study gap (${studyGap}y)`);
     issues.push({
       category: 'Study Gap',
       severity: 'Medium',
-      detail: `${studyGap}-year gap since ${input.year_of_passing} requires clean documentary continuity before visa filing.`,
-      visa_officer_impact:
-        'Visa officer may ask why the student waited before pursuing higher studies.',
-    });
-    fixes.push({
-      action_item:
-        'Collect chronological CV and employer/internship proof before submitting offer applications.',
-      required_documents: ['Updated CV', 'Employment / Internship / Exam prep proof'],
-      upsell_opportunity: 'Mock Credibility Interview Prep',
+      detail: `${studyGap}-year gap since ${input.year_of_passing} (${input.gap_activity}) needs formal employment/experience documentation.`,
+      visa_officer_impact: 'Credibility interview likely if experience letters lack salary/tax trail.',
     });
   }
 
-  if (input.backlogs > 5) {
-    riskScore += 25;
-    riskFactors.push(`+25 high backlogs (${input.backlogs})`);
+  if (input.backlogs >= 6) {
+    riskScore += 22;
+    riskFactors.push(`+22 backlog history (${input.backlogs_label || input.backlogs})`);
     issues.push({
       category: 'Backlogs',
       severity: 'High',
-      detail: `${input.backlogs} backlogs triggers high university & visa screening for ${input.target_country}.`,
+      detail: `${input.backlogs_label || input.backlogs} total backlogs (history + active). Many Tier-1 universities count cleared backlog history and reject automatically.`,
       visa_officer_impact:
-        'Signals academic inconsistency; visa refusal risk increases unless cleared and well-justified.',
+        'High backlog count raises academic consistency concerns unless targeted to backlog-tolerant partners.',
     });
     fixes.push({
       action_item:
-        'Target high-backlog-tolerance partner universities and attach consolidated attempt-history marksheets.',
-      required_documents: ['All attempt-wise marksheets', 'Backlog clearance summary'],
+        'Filter out strict Tier-1 universities immediately; apply only to high-backlog-tolerance partner universities.',
+      required_documents: ['All attempt-wise marksheets', 'Backlog clearance certificates'],
       upsell_opportunity: 'Priority Multi-University Application Bundle',
     });
+    seniorAlerts.push({
+      trigger: `${input.backlogs_label || input.backlogs} Backlogs (History + Active)`,
+      fresher_mistake: 'Applies to strict Tier-1 universities and wastes the student’s application fee.',
+      senior_counselor_move:
+        `"With ${input.backlogs_label || input.backlogs} backlogs, Tier-1 universities will reject your application fee. Instead, here are partner universities from our list that accept higher backlog limits and still give full post-study work rights."`,
+    });
   } else if (input.backlogs > 0) {
-    riskScore += 8;
-    riskFactors.push(`+8 minor backlogs (${input.backlogs})`);
+    riskScore += 6;
+    riskFactors.push(`+6 minor backlogs (${input.backlogs})`);
+  }
+
+  if (streamCheck.mismatch) {
+    riskScore += 16;
+    riskFactors.push('+16 cross-stream progression risk');
     issues.push({
-      category: 'Backlogs',
-      severity: 'Low',
-      detail: `${input.backlogs} backlog(s) reported — within tolerance for several partner universities.`,
-      visa_officer_impact: 'Low impact once cleared; ensure transcript clearly reflects pass status.',
+      category: 'Academic',
+      severity: 'High',
+      detail: `${streamCheck.reason} Sudden stream changes without bridge coursework trigger visa credibility doubts.`,
+      visa_officer_impact:
+        'Visa officer may refuse under Genuine Student / non-logical academic progression.',
+    });
+    fixes.push({
+      action_item:
+        'Write a bridge-rationale SOP linking prior coursework, certifications, or work projects to the target degree.',
+      required_documents: [
+        'MOOC / coding / analytics / domain certifications',
+        'Detailed Statement of Purpose with bridge justification',
+      ],
+      upsell_opportunity: 'Expert Stream-Bridge SOP Drafting + Mock Visa Interview',
+    });
+    seniorAlerts.push({
+      trigger: `Stream Switch: ${input.highest_qualification} → ${input.target_course_level}`,
+      fresher_mistake: 'Misses visa risk of sudden academic stream change and submits generic SOP.',
+      senior_counselor_move:
+        `"Moving from ${input.highest_qualification} to ${input.target_course_level} requires a bridge rationale. In your SOP, we will highlight analytical/relevant projects or short certifications so the visa officer sees logical progression."`,
     });
   }
 
   if (!english.hasScore) {
-    riskScore += 15;
-    riskFactors.push('+15 missing finalized English score');
+    riskScore += 12;
+    riskFactors.push('+12 no English score yet');
     issues.push({
       category: 'English Proficiency',
       severity: 'Medium',
-      detail: `No finalized IELTS/PTE score detected ("${input.english_status_budget}").`,
+      detail: `English status: "${input.english_status || input.english_status_budget}". No finalized IELTS/PTE/TOEFL score yet.`,
       visa_officer_impact:
-        'Delays unconditional offer and weakens credibility if relying solely on an MOI waiver.',
+        'Relying solely on an MOI waiver limits university choices and can trigger extra credibility questioning.',
     });
     fixes.push({
       action_item:
-        'Book diagnostic English test immediately or verify MOI waiver eligibility for conditional offer.',
+        'Offer conditional application via MOI-eligible partners now while enrolling in fast-track IELTS/PTE prep.',
       required_documents: ['12th English marksheet (for MOI check)', 'Passport copy'],
-      upsell_opportunity: 'In-House IELTS / PTE Fast-Track Coaching Batch',
+      upsell_opportunity: 'In-House IELTS / PTE Crash Course Batch',
     });
   } else if (english.ieltsEq < minIelts) {
-    riskScore += 18;
-    riskFactors.push(`+18 English below ${minIelts}`);
+    riskScore += 16;
+    riskFactors.push(`+16 English (~${english.ieltsEq}) below ${minIelts}`);
     issues.push({
       category: 'English Proficiency',
       severity: 'High',
-      detail: `Current English equivalence (~${english.ieltsEq}) is below ${input.target_country}'s typical ${minIelts} requirement.`,
-      visa_officer_impact:
-        'Direct visa refusal or mandatory pre-sessional English extension if score is not raised.',
-    });
-    fixes.push({
-      action_item: 'Enroll student in targeted score retake or attach pre-sessional English pathway.',
-      required_documents: ['Existing IELTS/PTE scorecard'],
-      upsell_opportunity: '1-on-1 IELTS/PTE Score Booster Coaching',
+      detail: `Score equivalence (~${english.ieltsEq}) is below ${effectiveCountry}'s typical ${minIelts} floor.`,
+      visa_officer_impact: 'Direct offer/visa rejection unless retaken or paired with pre-sessional English.',
     });
   }
 
-  if (english.mentionsLowBudget || !input.english_status_budget.match(/\d{2,}/)) {
+  if (budgetCheck.needsLoan || budgetCheck.tightBudget) {
     riskScore += 8;
-    riskFactors.push('+8 financial proof verification needed');
+    riskFactors.push('+8 education loan / tight budget coordination');
     issues.push({
       category: 'Financial / Visa',
       severity: 'Medium',
-      detail: `Liquid funding & living-expense readiness needs verification against ${input.target_country}'s financial rules.`,
+      detail: `Funding profile: "${input.budget_funding || input.english_status_budget}". Cannot pitch ₹45L+ upfront-deposit options.`,
       visa_officer_impact:
         visaRule?.financial_proof_rule ||
-        'Insufficient or unseasoned funds is one of the top reasons for student visa refusals.',
+        'Loan sanction letter and disbursement timeline must align cleanly before tuition deposit & visa filing.',
     });
     fixes.push({
       action_item:
-        'Verify sponsor bank balance seasoning or initiate education loan pre-approval immediately.',
+        'Shortlist universities with fast conditional offers and flexible deposit deadlines so loan sanction finishes on time.',
       required_documents: [
-        '6-month sponsor bank statement / ITR',
-        'Co-applicant KYC & income proof for education loan',
+        'Co-applicant KYC, ITR (2–3 yrs) & salary/business proof for education loan',
+        '6-month bank statement',
       ],
-      upsell_opportunity: 'Education Loan & GIC / Blocked Account Assistance Partner Referral',
+      upsell_opportunity: '100% Unsecured / Collateral Education Loan Partner Referral',
+    });
+    seniorAlerts.push({
+      trigger: `Funding: ${input.budget_funding || 'Education Loan / Budget Sensitive'}`,
+      fresher_mistake: 'Wastes 45 minutes pitching expensive ₹45L+ or upfront-deposit universities.',
+      senior_counselor_move:
+        '"Since we are planning around an education loan/tighter budget, let’s shortlist partner universities that issue conditional offers fast and offer scholarships so our loan partner can sanction your funds before the deposit deadline."',
+    });
+  }
+
+  if (hasRefusal) {
+    riskScore += 22;
+    riskFactors.push('+22 prior visa refusal');
+    issues.push({
+      category: 'Financial / Visa',
+      severity: 'High',
+      detail: `Prior visa refusal reported ("${input.prior_visa_refusal}"). Refusal history dramatically increases scrutiny if applying to the same country without new circumstances.`,
+      visa_officer_impact:
+        'Non-disclosure causes an automatic multi-year ban; re-applying blindly repeats the refusal.',
+    });
+    fixes.push({
+      action_item:
+        'Obtain the exact previous refusal letter (214(b)/GCMS/refusal notice) and evaluate pivoting to a safer destination (e.g. UK/Germany/Ireland).',
+      required_documents: ['Previous visa refusal letter / GCMS notes', 'Updated financial & SOP package'],
+      upsell_opportunity: 'Refusal Re-Strategy & Credibility Remediation Package',
+    });
+    seniorAlerts.push({
+      trigger: `Prior Visa Refusal: ${input.prior_visa_refusal}`,
+      fresher_mistake: 'Treats a refused applicant like a fresh lead or advises hiding past refusals.',
+      senior_counselor_move:
+        '"Having a prior refusal is completely manageable if we declare it transparently and pivot smartly—let’s review your refusal letter first so we either fix the exact gap or target a higher-approval country like UK/Europe."',
     });
   }
 
@@ -418,11 +618,15 @@ function buildDeterministicAnalysis(
   const risk_score_explanation =
     riskFactors.length > 0
       ? `Baseline 15 + risk adjustments (${riskFactors.join(', ')}) = ${riskScore}/100.`
-      : `Clean profile baseline (${riskScore}/100) with no major academic, gap, or English red flags.`;
+      : `Clean profile baseline (${riskScore}/100) with no major academic, gap, stream, or visa red flags.`;
 
-  const topMatches = scorePartnerUniversities(input, partners);
+  const topMatches = scorePartnerUniversities(input, effectiveCountry, partners);
   const topUniName = topMatches[0]?.university_name || 'our top partner universities';
   const topIntake = topMatches[0]?.intake || 'the upcoming intake';
+
+  const displayCountry = isOpenToSuggestions
+    ? `${effectiveCountry} (Recommended Best Fit)`
+    : effectiveCountry;
 
   const output_a: OutputA = {
     readiness_badge:
@@ -430,26 +634,27 @@ function buildDeterministicAnalysis(
         ? 'Strong Admit Readiness'
         : risk_level === 'Medium'
           ? 'Promising Profile — Needs Fine-Tuning'
-          : 'Eligible via Guided Pathway',
-    encouraging_summary: `Great news, ${input.name}! Based on your ${input.highest_qualification} background (${input.percentage_cgpa}) and interest in ${input.target_country}, your profile qualifies for multiple high-potential university options through ${agencyName}.`,
+          : 'Eligible via Guided Strategy',
+    encouraging_summary: `Great news, ${input.name}! Based on your ${input.highest_qualification} background (${input.percentage_cgpa}) for ${input.target_course_level || 'your target program'} in ${displayCountry}, your profile qualifies for strong university pathways through ${agencyName}.`,
     minor_gap_alert:
       issues.length > 0
-        ? `We spotted ${issues.length} profile checkpoint(s) (such as ${issues
+        ? `We spotted ${issues.length} strategic checkpoint(s) (such as ${issues
             .slice(0, 2)
             .map((i) => i.category.toLowerCase())
-            .join(' & ')}) that can impact scholarship and visa approval if not positioned carefully.`
-        : `Your academic timeline and profile look solid—timing your intake and documentation properly will maximize your admit speed.`,
+            .join(' & ')}) that determine scholarship and visa approval—our senior counselor will walk you through how to position them cleanly.`
+        : `Your academic timeline and profile look solid—timing your intake and financial documents properly will maximize your admit speed.`,
     cta_headline: 'Connect with Senior Counselor',
-    cta_subtext: `Our senior ${input.target_country} specialist at ${agencyName} has your shortlisted university matches and step-by-step application plan ready.`,
+    cta_subtext: `Our senior ${effectiveCountry} specialist at ${agencyName} has your shortlisted university matches and personalized roadmap ready.`,
   };
 
-  const countryBrief = buildCountryVisaBrief(input.target_country, visaRule);
+  const countryBrief = buildCountryVisaBrief(effectiveCountry, visaRule);
 
   const output_b: OutputB = {
     visa_risk_score: riskScore,
     risk_level,
     risk_score_explanation,
-    profile_snapshot: `${input.name} | ${input.highest_qualification} (${input.percentage_cgpa}, passed ${input.year_of_passing}, ${studyGap}y gap) | ${input.backlogs} backlogs | ${input.english_status_budget}`,
+    profile_snapshot: `${input.name} | ${input.highest_qualification} (${input.percentage_cgpa}, ${input.year_of_passing}, ${studyGap}y gap: ${input.gap_activity || 'N/A'}) → ${input.target_course_level || 'Degree'} in ${displayCountry} | Backlogs: ${input.backlogs_label || input.backlogs} | ${input.english_status || input.english_status_budget} | ${input.budget_funding || ''} | Prior Refusal: ${input.prior_visa_refusal || 'No'}`,
+    senior_red_flag_alerts: seniorAlerts,
     country_visa_brief: countryBrief,
     exact_issues:
       issues.length > 0
@@ -459,9 +664,9 @@ function buildDeterministicAnalysis(
               category: 'Financial / Visa',
               severity: 'Low',
               detail:
-                'No major academic or backlog red flags; verify liquid financial proof early for smooth visa filing.',
+                'No major academic, backlog, stream, or refusal red flags; verify liquid financial proof early.',
               visa_officer_impact:
-                'Ensure funds meet exact maintenance duration requirements before CAS/I-20/visa filing.',
+                'Ensure funds meet exact maintenance duration rules before CAS/I-20/visa filing.',
             },
           ],
     exact_fixes_and_upsells:
@@ -482,57 +687,57 @@ function buildDeterministicAnalysis(
       intake: m.intake,
       match_confidence: m.confidence,
       match_rationale: m.rationale,
-      counselor_pitch_angle: `Position ${m.university_name} (${m.intake}) for fast offer turnaround, ${m.course_level} eligibility fit, and post-study career ROI in ${m.country}.`,
+      counselor_pitch_angle: `Position ${m.university_name} (${m.intake}) for ${input.target_course_level || m.course_level}, highlighting fast offer turnaround${budgetCheck.needsLoan ? ' for timely loan sanction' : ''} and post-study career ROI in ${m.country}.`,
     })),
-    opening_counseling_script: `Hi ${input.name}, I just reviewed your ${input.target_country} eligibility report from ${agencyName} and your ${input.highest_qualification} background puts you in a solid position for ${topIntake}. Specifically, we have shortlisted high-acceptance partner options like ${topUniName} where your profile aligns well, provided we structure your ${issues[0]?.category.toLowerCase() ?? 'application'} timeline cleanly. Are you free for a quick 10-minute call today so I can walk you through the shortlisted universities and fee waivers?`,
+    opening_counseling_script: `Hi ${input.name}, I just reviewed your ${displayCountry} profile from ${agencyName} for ${input.target_course_level || 'your target degree'} and you have a solid path for ${topIntake}. Specifically, we shortlisted partner options like ${topUniName} that fit your academic background${budgetCheck.needsLoan ? ' and education loan timeline' : ''}, provided we structure your ${issues[0]?.category.toLowerCase() ?? 'application'} cleanly. Are you free for a quick 10-minute call today so I can walk you through the shortlisted universities and fee waivers?`,
     point_by_point_script: [
       {
         stage: '1. Rapport & Strength Highlight',
-        key_point_to_highlight: `Validate ${input.name}'s ${input.highest_qualification} (${input.percentage_cgpa}) and ${input.target_country} choice.`,
-        exact_script: `"Hi ${input.name}, thanks for completing your readiness check with ${agencyName}. First, the good news—with ${input.percentage_cgpa} in your ${input.highest_qualification}, you are genuinely eligible for ${input.target_country} for ${topIntake}, and we already have strong partner university matches lined up for you."`,
+        key_point_to_highlight: `Validate ${input.name}'s ${input.highest_qualification} (${input.percentage_cgpa}) and ${input.target_course_level || 'degree'} goal.`,
+        exact_script: `"Hi ${input.name}, thanks for completing your readiness check with ${agencyName}. First, the good news—with ${input.percentage_cgpa} in ${input.highest_qualification}, you have realistic options for ${input.target_course_level || 'your program'} in ${displayCountry} for ${topIntake}, and we already have partner university matches lined up."`,
       },
       {
-        stage: '2. Gap / Backlog / Profile Risk Positioning',
+        stage: '2. Hidden Rejection Triggers (Gap / Backlogs / Stream / Refusal)',
         key_point_to_highlight:
-          issues.length > 0
-            ? `Address ${issues.map((i) => i.category).join(', ')} transparently without scaring the student.`
-            : 'Emphasize clean timeline advantage for faster conditional/unconditional offers.',
+          seniorAlerts.length > 0
+            ? `Address ${seniorAlerts.map((a) => a.trigger).join(' + ')} like a senior counselor.`
+            : 'Highlight clean academic progression and zero prior visa red flags.',
         exact_script:
-          issues.length > 0
-            ? `"Before we rush into applications, there is one important area we need to handle smartly—your ${issues[0].category.toLowerCase()} (${issues[0].detail}). Most students get rejected or delayed because they submit raw documents without explanation, whereas we package this cleanly for admissions and the visa officer."`
-            : `"Because your academic timeline and ${input.backlogs} backlogs look clean, you have a strong advantage to target early scholarship deadlines and smooth visa clearance if we file ahead of the rush."`,
+          seniorAlerts.length > 0
+            ? seniorAlerts[0].senior_counselor_move
+            : `"Because your academic progression, ${input.backlogs_label || input.backlogs} backlogs, and visa history look clean, you have a strong advantage to target early scholarship deadlines and smooth visa clearance."`,
       },
       {
-        stage: '3. Partner University & Intake Pitch',
-        key_point_to_highlight: `Pitch ${topUniName} (plus 1–2 backup partner options) and create intake urgency.`,
-        exact_script: `"Based on your profile, ${topUniName} is one of our strongest matches right now because their eligibility criteria fit your profile and their ${topIntake} intake is open. Plus, because they are an official partner of ${agencyName}, we can fast-track your offer letter and check application fee waivers or early-bird bursaries."`,
+        stage: '3. Partner University & Commission-Aligned Pitch',
+        key_point_to_highlight: `Pitch ${topUniName} (and backup partners) while avoiding wasted fees at incompatible universities.`,
+        exact_script: `"Based on your profile, ${topUniName} is one of our strongest matches right now because their eligibility criteria fit your exact profile and their ${topIntake} intake is open. Because they are an official partner of ${agencyName}, we can fast-track your offer letter and check fee waivers or bursaries."`,
       },
       {
-        stage: '4. Country Visa, Financial & Post-Study Work Policy',
-        key_point_to_highlight: `Demonstrate expert knowledge of ${input.target_country} financial rules & post-study work rights.`,
-        exact_script: `"On the visa side for ${input.target_country}, the key rule to prepare early is: ${visaRule?.financial_proof_rule || 'verifiable liquid tuition and living funds'}. Once you graduate, ${visaRule?.post_study_work_rights || 'post-study work pathways give you strong career runway'}, and you can work ${visaRule?.part_time_work_limit || 'part-time during studies'} to offset living costs."`,
+        stage: '4. English, Budget/Loan & Live Visa Policy',
+        key_point_to_highlight: `Cover ${input.english_status || 'English readiness'}, ${input.budget_funding || 'funding'}, and ${effectiveCountry} rules.`,
+        exact_script: `"On funding and visa rules for ${effectiveCountry}: ${visaRule?.financial_proof_rule || 'verifiable tuition + living funds are required'}. ${budgetCheck.needsLoan ? 'Because you need an education loan, we will lock your conditional offer first so our loan partner can sanction funds well ahead of the deposit deadline.' : 'Let us verify your liquid sponsor statements early.'} After graduation, ${visaRule?.post_study_work_rights || 'post-study work rights give strong career ROI'}."`,
       },
       {
         stage: '5. Closing CTA & Document Ask',
-        key_point_to_highlight: 'Lock commitment: collect core documents today and pitch relevant upsell.',
-        exact_script: `"Here is our immediate 48-hour action plan: send me your marksheets, passport copy, and ${!english.hasScore ? 'let us lock your IELTS/PTE diagnostic test' : 'your English scorecard'} on WhatsApp today. I will finalize your top 3 university applications this week and guide you on ${english.mentionsLowBudget ? 'non-collateral education loan pre-approval' : 'your financial timeline'}—shall I send the checklist on WhatsApp right now?"`,
+        key_point_to_highlight: 'Lock 48-hour document collection + upsell (IELTS coaching / Loan / SOP).',
+        exact_script: `"Here is our immediate 48-hour action plan: send me your marksheets, passport copy, ${studyGap >= 2 ? 'any work/certification proof, ' : ''}${hasRefusal ? 'your prior refusal letter, ' : ''}and ${!english.hasScore ? 'let us schedule your IELTS/PTE diagnostic test' : 'your English scorecard'} on WhatsApp today. Shall I send the exact checklist right now?"`,
       },
     ],
     common_objections_and_rebuttals: [
       {
         likely_objection: '"I don\'t have IELTS/PTE yet—can we wait until later?"',
         expert_rebuttal:
-          '"We can file conditional applications right away at select partners (or check MOI waiver where eligible), so you don\'t lose seats—while simultaneously starting fast-track IELTS/PTE prep so your unconditional offer and visa aren\'t delayed."',
+          '"We can file conditional applications right away at select partners (or check MOI waiver where eligible), so you don\'t lose seats—while starting fast-track IELTS/PTE prep so your unconditional offer and visa aren\'t delayed."',
       },
       {
-        likely_objection: `"Will my ${studyGap > 1 ? `${studyGap}-year study gap` : `${input.backlogs} backlogs`} cause a visa rejection?"`,
+        likely_objection: `"Will my ${studyGap >= 2 ? `${studyGap}-year gap` : input.backlogs >= 6 ? `${input.backlogs_label || input.backlogs} backlogs` : hasRefusal ? 'prior visa refusal' : 'academic profile'} cause a rejection?"`,
         expert_rebuttal:
-          '"Not when documented properly. Visa officers reject unexplained timelines, not students with clear progression—if we attach verifiable experience/clearance letters and structure your SOP/credibility interview prep upfront, partner approvals remain very strong."',
+          '"Not when positioned correctly upfront. Visa officers reject unaddressed risks, not well-documented applicants—by choosing backlog/gap-friendly partner universities and structuring your SOP + financial timeline before filing, approval rates stay strong."',
       },
       {
-        likely_objection: '"Why these universities? Can I just apply to top-ranked public ones?"',
+        likely_objection: '"Why these universities instead of famous public/Tier-1 universities?"',
         expert_rebuttal:
-          `"We can always include an aspirational option, but ${topUniName} matches your exact academic cutoffs, gives much faster offer turnaround, and keeps your visa credibility strong—plus our partner channel helps unlock fee waivers and priority support."`,
+          `"Famous Tier-1 universities auto-reject profiles outside strict cutoffs and waste application fees. ${topUniName} matches your exact eligibility, issues conditional offers fast for loan sanctioning, and still delivers full post-study work rights."`,
       },
     ],
   };
@@ -546,28 +751,33 @@ function buildDeterministicAnalysis(
 function buildLlmPrompt(
   input: StudentIntakeInput,
   agencyName: string,
+  effectiveCountry: string,
+  isOpenToSuggestions: boolean,
   visaRule: VisaRule | null,
   candidatePartners: ReturnType<typeof scorePartnerUniversities>,
 ): string {
   const currentYear = new Date().getFullYear();
   const studyGap = Math.max(0, currentYear - input.year_of_passing);
 
-  return `You are Nexa Copilot, a senior study abroad mentor training a fresher counselor at "${agencyName}" to sound like a 10-year expert.
+  return `You are Nexa Copilot, a 10-year veteran study abroad mentor arming a fresher counselor at "${agencyName}" to handle hidden visa & admission rejection triggers like an expert.
 
-Analyze this student's 8-field intake profile against the live Neon global visa rules and the agency's partner universities below, and return ONLY valid JSON matching the exact schema.
+Analyze this student's 10-field profile (+ optional attached resume/marksheet excerpt) against live Neon visa rules and the agency's partner universities below, and return ONLY valid JSON matching the exact schema.
 
-STUDENT INTAKE:
-- Name: ${input.name}
-- Phone/WhatsApp: ${input.phone_whatsapp}
-- Target Country: ${input.target_country}
-- Highest Qualification: ${input.highest_qualification}
-- Percentage / CGPA: ${input.percentage_cgpa}
-- Year of Passing: ${input.year_of_passing} (Calculated Study Gap: ${studyGap} years as of ${currentYear})
-- Backlogs: ${input.backlogs}
-- English Test Status & Budget: ${input.english_status_budget}
+10-FIELD STUDENT PROFILE:
+1. Name & WhatsApp: ${input.name} (${input.phone_whatsapp})
+2. Preferred Country: ${input.target_country}${isOpenToSuggestions ? ` (Recommend "${effectiveCountry}" or best partner fit)` : ''}
+3. Target Course & Level: ${input.target_course_level || 'Not specified'}
+4. Highest Qualification & Stream/Branch: ${input.highest_qualification}
+5. Percentage / CGPA: ${input.percentage_cgpa}
+6. Year of Passing & Gap Activity: ${input.year_of_passing} (${studyGap}y gap as of ${currentYear}) — Activity: ${input.gap_activity || 'Not specified'}
+7. Total Backlogs (History + Active): ${input.backlogs_label || input.backlogs}
+8. English Test Status & Score: ${input.english_status || input.english_status_budget}
+9. Total Budget & Funding Source: ${input.budget_funding || 'See field 8'}
+10. Prior Visa Refusals: ${input.prior_visa_refusal || 'No'}
+${input.document_excerpt ? `\nEXTRACTED RESUME / MARKSHEET EXCERPT:\n${input.document_excerpt}\n` : ''}
 
-LIVE GLOBAL VISA / POLICY RULE FOR ${input.target_country}:
-${visaRule ? JSON.stringify(visaRule) : 'Use current international student visa norms for the target country.'}
+LIVE GLOBAL VISA / POLICY RULE FOR ${effectiveCountry}:
+${visaRule ? JSON.stringify(visaRule) : 'Use current international student visa norms.'}
 
 AGENCY PARTNER UNIVERSITIES (Pre-ranked candidates from Neon):
 ${
@@ -590,32 +800,28 @@ ${
 }
 
 STRICT OUTPUT RULES:
-1. "output_a" is STUDENT-FACING:
+1. "output_a" (STUDENT-FACING):
    - Encouraging readiness summary + minor gap alert + "Connect with Senior Counselor" CTA.
-   - MUST STRICTLY WITHHOLD specific university names and exact step-by-step fixes so the student must speak to the counselor.
-2. "output_b" is COUNSELOR-FACING (make a fresher counselor perform like an expert):
-   - visa_risk_score (0-100 integer) + risk_level ("Low" | "Medium" | "High") + risk_score_explanation.
-   - exact_issues: specific academic, gap, backlog, English, and financial/visa risks, EACH with "visa_officer_impact".
-   - exact_fixes_and_upsells: concrete fixes, "required_documents" array, and agency revenue "upsell_opportunity".
-   - matched_partner_universities: up to 5 BEST matches strictly from the AGENCY PARTNER UNIVERSITIES list above (never invent names), preserving exact commission_tier & intake, plus a "counselor_pitch_angle".
+   - STRICTLY WITHHOLD specific partner university names and exact step-by-step fixes.
+2. "output_b" (COUNSELOR-FACING EXPERT CHEAT SHEET):
+   - Catch hidden triggers: unexplained study gaps (2+ yrs without verifiable work), backlog history (cleared + active), academic stream mismatch (e.g. Commerce->Data Science or Eng->MBA with 0 exp), 100% education loan / tight budget (don't pitch ₹45L+ upfront deposit unis!), and prior visa refusals.
+   - senior_red_flag_alerts: array of { trigger, fresher_mistake, senior_counselor_move } for every detected hidden trigger.
+   - exact_issues: each with "visa_officer_impact".
+   - exact_fixes_and_upsells: each with "action_item", "required_documents" array, and "upsell_opportunity" (IELTS/PTE crash course, 100% education loan partner, gap/bridge SOP, refusal strategy).
+   - matched_partner_universities: up to 5 BEST matches strictly from the AGENCY PARTNER UNIVERSITIES list above (never invent names), preserving exact commission_tier & intake, plus "counselor_pitch_angle".
    - opening_counseling_script: crisp 3-sentence opening hook.
-   - point_by_point_script: 5 stages ("1. Rapport & Strength Highlight", "2. Gap / Risk Positioning", "3. Partner University & Intake Pitch", "4. Visa, Financial & Work Policy", "5. Closing CTA & Document Ask") giving word-for-word scripts for every point to highlight.
-   - common_objections_and_rebuttals: 3 realistic student/parent objections for this profile with word-for-word expert rebuttals.
+   - point_by_point_script: 5 detailed stages covering rapport, hidden rejection triggers, partner pitch, budget/loan/visa rules, and closing document ask.
+   - common_objections_and_rebuttals: 3 realistic objections with word-for-word expert rebuttals.
 
-Return JSON with this exact shape:
+Return valid JSON matching:
 {
-  "output_a": {
-    "readiness_badge": "string",
-    "encouraging_summary": "string",
-    "minor_gap_alert": "string",
-    "cta_headline": "Connect with Senior Counselor",
-    "cta_subtext": "string"
-  },
+  "output_a": { "readiness_badge": "string", "encouraging_summary": "string", "minor_gap_alert": "string", "cta_headline": "Connect with Senior Counselor", "cta_subtext": "string" },
   "output_b": {
     "visa_risk_score": 42,
     "risk_level": "Low" | "Medium" | "High",
     "risk_score_explanation": "string",
     "profile_snapshot": "string",
+    "senior_red_flag_alerts": [{ "trigger": "string", "fresher_mistake": "string", "senior_counselor_move": "string" }],
     "exact_issues": [{ "category": "Academic" | "Study Gap" | "Backlogs" | "English Proficiency" | "Financial / Visa", "severity": "Low" | "Medium" | "High", "detail": "string", "visa_officer_impact": "string" }],
     "exact_fixes_and_upsells": [{ "action_item": "string", "required_documents": ["string"], "upsell_opportunity": "string" }],
     "matched_partner_universities": [{ "university_name": "string", "country": "string", "course_level": "string", "commission_tier": "string", "intake": "string", "match_confidence": "Strong Match" | "Conditional Match" | "Stretch Match", "match_rationale": "string", "counselor_pitch_angle": "string" }],
@@ -667,10 +873,7 @@ async function callOpenAIStructured(prompt: string, apiKey: string): Promise<unk
       temperature: 0.2,
       response_format: { type: 'json_object' },
       messages: [
-        {
-          role: 'system',
-          content: 'You output strictly valid JSON following the user schema.',
-        },
+        { role: 'system', content: 'You output strictly valid JSON following the user schema.' },
         { role: 'user', content: prompt },
       ],
     }),
@@ -691,13 +894,41 @@ async function callOpenAIStructured(prompt: string, apiKey: string): Promise<unk
 export async function analyzeStudentIntake(params: {
   input: StudentIntakeInput;
   agencyName: string;
-  visaRule: VisaRule | null;
+  allVisaRules: VisaRule[];
   partners: PartnerUniversity[];
-}): Promise<{ output_a: OutputA; output_b: OutputB; engine: 'gemini' | 'openai' | 'rules-fallback' }> {
-  const { input, agencyName, visaRule, partners } = params;
-  const candidatePartners = scorePartnerUniversities(input, partners);
-  const prompt = buildLlmPrompt(input, agencyName, visaRule, candidatePartners);
-  const countryVisaBrief = buildCountryVisaBrief(input.target_country, visaRule);
+}): Promise<{
+  output_a: OutputA;
+  output_b: OutputB;
+  effectiveCountry: string;
+  engine: 'gemini' | 'openai' | 'rules-fallback';
+}> {
+  const { input, agencyName, allVisaRules, partners } = params;
+  const currentYear = new Date().getFullYear();
+  const studyGap = Math.max(0, currentYear - input.year_of_passing);
+  const hasRefusal = detectPriorRefusal(input.prior_visa_refusal || 'No');
+
+  const { effectiveCountry, isOpenToSuggestions } = pickEffectiveCountry(
+    input.target_country,
+    partners,
+    allVisaRules,
+    studyGap,
+    input.backlogs,
+    hasRefusal,
+  );
+
+  const visaRule =
+    allVisaRules.find((r) => r.country.toLowerCase() === effectiveCountry.toLowerCase()) || null;
+
+  const candidatePartners = scorePartnerUniversities(input, effectiveCountry, partners);
+  const prompt = buildLlmPrompt(
+    input,
+    agencyName,
+    effectiveCountry,
+    isOpenToSuggestions,
+    visaRule,
+    candidatePartners,
+  );
+  const countryVisaBrief = buildCountryVisaBrief(effectiveCountry, visaRule);
 
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
@@ -708,10 +939,8 @@ export async function analyzeStudentIntake(params: {
       const parsed = DualAnalysisSchema.parse(raw);
       return {
         output_a: sanitizeOutputA(parsed.output_a, partners),
-        output_b: {
-          ...parsed.output_b,
-          country_visa_brief: countryVisaBrief,
-        },
+        output_b: { ...parsed.output_b, country_visa_brief: countryVisaBrief },
+        effectiveCountry,
         engine: 'gemini',
       };
     } catch (err) {
@@ -725,10 +954,8 @@ export async function analyzeStudentIntake(params: {
       const parsed = DualAnalysisSchema.parse(raw);
       return {
         output_a: sanitizeOutputA(parsed.output_a, partners),
-        output_b: {
-          ...parsed.output_b,
-          country_visa_brief: countryVisaBrief,
-        },
+        output_b: { ...parsed.output_b, country_visa_brief: countryVisaBrief },
+        effectiveCountry,
         engine: 'openai',
       };
     } catch (err) {
@@ -736,9 +963,17 @@ export async function analyzeStudentIntake(params: {
     }
   }
 
-  const deterministic = buildDeterministicAnalysis(input, agencyName, visaRule, partners);
+  const deterministic = buildDeterministicAnalysis(
+    input,
+    agencyName,
+    effectiveCountry,
+    isOpenToSuggestions,
+    visaRule,
+    partners,
+  );
   return {
     ...deterministic,
+    effectiveCountry,
     engine: 'rules-fallback',
   };
 }

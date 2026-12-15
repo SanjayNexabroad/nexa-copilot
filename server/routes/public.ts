@@ -1,32 +1,44 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
+import multer from 'multer';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import type { VisaRule } from '../db/schema.js';
 import { analyzeStudentIntake } from '../services/analyzer.js';
+import { extractDocumentExcerpt } from '../services/documentParser.js';
 import type {
   CounselorPrivateReport,
   OutputA,
-  OutputB,
   PartnerUniversity,
   StudentPublicReport,
+  VisaRule,
 } from '../../shared/types.js';
 
 const router = Router();
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
 
 const IntakeSchema = z.object({
   name: z.string().trim().min(2, 'Full name is required'),
   phone_whatsapp: z.string().trim().min(7, 'Phone / WhatsApp number is required'),
   target_country: z.string().trim().min(2, 'Target country is required'),
-  highest_qualification: z.string().trim().min(2, 'Highest qualification is required'),
+  target_course_level: z.string().trim().optional().default(''),
+  highest_qualification: z.string().trim().min(2, 'Highest qualification & stream is required'),
   percentage_cgpa: z.string().trim().min(1, 'Percentage or CGPA is required'),
   year_of_passing: z.coerce
     .number()
     .int()
     .min(1995, 'Enter a valid passing year')
     .max(new Date().getFullYear() + 1, 'Enter a valid passing year'),
+  gap_activity: z.string().trim().optional().default(''),
   backlogs: z.coerce.number().int().min(0).max(50),
-  english_status_budget: z.string().trim().min(2, 'English test status & budget is required'),
+  backlogs_label: z.string().trim().optional().default(''),
+  english_status: z.string().trim().optional().default(''),
+  budget_funding: z.string().trim().optional().default(''),
+  prior_visa_refusal: z.string().trim().optional().default('No'),
+  english_status_budget: z.string().trim().optional().default(''),
 });
 
 router.get('/agency/:slug', async (req, res) => {
@@ -48,13 +60,41 @@ router.get('/agency/:slug', async (req, res) => {
   }
 });
 
-router.post('/agency/:slug/intake', async (req, res) => {
+router.post('/agency/:slug/intake', upload.single('document'), async (req, res) => {
   try {
     const parsed = IntakeSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Please check all 8 fields.' });
+      res
+        .status(400)
+        .json({ error: parsed.error.issues[0]?.message || 'Please complete all required fields.' });
       return;
     }
+
+    const raw = parsed.data;
+    const englishStatus = raw.english_status || raw.english_status_budget || 'Not specified';
+    const budgetFunding = raw.budget_funding || 'Not specified';
+    const combinedEnglishBudget =
+      raw.english_status_budget || `${englishStatus} | ${budgetFunding}`;
+    const backlogsLabel = raw.backlogs_label || String(raw.backlogs);
+    const documentExcerpt = await extractDocumentExcerpt(req.file);
+
+    const input = {
+      name: raw.name,
+      phone_whatsapp: raw.phone_whatsapp,
+      target_country: raw.target_country,
+      target_course_level: raw.target_course_level,
+      highest_qualification: raw.highest_qualification,
+      percentage_cgpa: raw.percentage_cgpa,
+      year_of_passing: raw.year_of_passing,
+      gap_activity: raw.gap_activity,
+      backlogs: raw.backlogs,
+      backlogs_label: backlogsLabel,
+      english_status: englishStatus,
+      budget_funding: budgetFunding,
+      prior_visa_refusal: raw.prior_visa_refusal || 'No',
+      english_status_budget: combinedEnglishBudget,
+      document_excerpt: documentExcerpt,
+    };
 
     const db = await getDb();
     const agencyRes = await db.query<{ id: string; name: string; slug: string }>(
@@ -67,14 +107,8 @@ router.post('/agency/:slug/intake', async (req, res) => {
       return;
     }
 
-    const input = parsed.data;
-
-    // Fetch global visa/eligibility rules + this agency's uploaded partner universities from Neon
-    const [visaRuleRes, partnersRes] = await Promise.all([
-      db.query<VisaRule>(
-        'SELECT * FROM global_visa_rules WHERE LOWER(country) = LOWER($1) LIMIT 1',
-        [input.target_country],
-      ),
+    const [allRulesRes, partnersRes] = await Promise.all([
+      db.query<VisaRule>('SELECT * FROM global_visa_rules ORDER BY country ASC'),
       db.query<PartnerUniversity>(
         `SELECT id, agency_id, university_name, country, course_level,
                 min_percentage::float AS min_percentage, max_backlogs,
@@ -88,7 +122,7 @@ router.post('/agency/:slug/intake', async (req, res) => {
     const analysis = await analyzeStudentIntake({
       input,
       agencyName: agency.name,
-      visaRule: visaRuleRes.rows[0] || null,
+      allVisaRules: allRulesRes.rows,
       partners: partnersRes.rows,
     });
 
@@ -99,14 +133,18 @@ router.post('/agency/:slug/intake', async (req, res) => {
     await db.query(
       `INSERT INTO student_reports (
         id, agency_id, student_token, counselor_token,
-        student_name, phone_whatsapp, target_country, highest_qualification,
-        percentage_cgpa, year_of_passing, backlogs, english_status_budget,
+        student_name, phone_whatsapp, target_country, target_course_level,
+        highest_qualification, percentage_cgpa, year_of_passing, gap_activity,
+        backlogs, backlogs_label, english_status, budget_funding,
+        prior_visa_refusal, english_status_budget, document_excerpt,
         risk_level, visa_risk_score, output_a, output_b, status
       ) VALUES (
         $1, $2, $3, $4,
         $5, $6, $7, $8,
         $9, $10, $11, $12,
-        $13, $14, $15::jsonb, $16::jsonb, 'Unassigned'
+        $13, $14, $15, $16,
+        $17, $18, $19,
+        $20, $21, $22::jsonb, $23::jsonb, 'Unassigned'
       )`,
       [
         reportId,
@@ -116,11 +154,18 @@ router.post('/agency/:slug/intake', async (req, res) => {
         input.name,
         input.phone_whatsapp,
         input.target_country,
+        input.target_course_level,
         input.highest_qualification,
         input.percentage_cgpa,
         input.year_of_passing,
+        input.gap_activity,
         input.backlogs,
+        backlogsLabel,
+        input.english_status,
+        input.budget_funding,
+        input.prior_visa_refusal,
         input.english_status_budget,
+        documentExcerpt,
         analysis.output_b.risk_level,
         Math.round(analysis.output_b.visa_risk_score),
         JSON.stringify(analysis.output_a),
@@ -128,7 +173,6 @@ router.post('/agency/:slug/intake', async (req, res) => {
       ],
     );
 
-    // Strictly return ONLY Output A and student_token to the student
     res.status(201).json({
       student_token: studentToken,
       agency_name: agency.name,
@@ -185,11 +229,18 @@ router.get('/counselor-report/:token', async (req, res) => {
               sr.student_name,
               sr.phone_whatsapp,
               sr.target_country,
+              sr.target_course_level,
               sr.highest_qualification,
               sr.percentage_cgpa,
               sr.year_of_passing,
+              sr.gap_activity,
               sr.backlogs,
+              sr.backlogs_label,
+              sr.english_status,
+              sr.budget_funding,
+              sr.prior_visa_refusal,
               sr.english_status_budget,
+              sr.document_excerpt,
               sr.status,
               c.name AS assigned_counselor_name,
               sr.created_at,

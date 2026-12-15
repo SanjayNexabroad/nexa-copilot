@@ -55,11 +55,18 @@ export interface StudentIntakeInput {
   name: string;
   phone_whatsapp: string;
   target_country: string;
+  target_course_level: string;
   highest_qualification: string;
   percentage_cgpa: string;
   year_of_passing: number;
+  gap_activity: string;
   backlogs: number;
+  backlogs_label?: string;
+  english_status: string;
+  budget_funding: string;
+  prior_visa_refusal: string;
   english_status_budget: string;
+  document_excerpt?: string;
 }
 
 /**
@@ -132,6 +139,11 @@ export interface OutputB {
   risk_level: RiskLevel;
   risk_score_explanation?: string;
   profile_snapshot: string;
+  senior_red_flag_alerts?: Array<{
+    trigger: string;
+    fresher_mistake: string;
+    senior_counselor_move: string;
+  }>;
   country_visa_brief?: CountryVisaBrief;
   exact_issues: ExactIssue[];
   exact_fixes_and_upsells: ExactFixUpsell[];
@@ -170,11 +182,18 @@ export interface CounselorPrivateReport {
   student_name: string;
   phone_whatsapp: string;
   target_country: string;
+  target_course_level?: string;
   highest_qualification: string;
   percentage_cgpa: string;
   year_of_passing: number;
+  gap_activity?: string;
   backlogs: number;
+  backlogs_label?: string;
+  english_status?: string;
+  budget_funding?: string;
+  prior_visa_refusal?: string;
   english_status_budget: string;
+  document_excerpt?: string;
   status: LeadStatus;
   assigned_counselor_name: string | null;
   created_at: string;

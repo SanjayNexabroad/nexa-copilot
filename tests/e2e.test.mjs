@@ -123,7 +123,7 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   assert.equal(qrData.intakeUrl, `${BASE_URL}/apex-overseas`);
   assert.ok(qrData.pngDataUrl.startsWith('data:image/png;base64,'));
 
-  // 6. Student Zero-Login 8-Field Intake Submission
+  // 6. Student Zero-Login 10-Field Intake Submission (including hidden triggers)
   const intakeRes = await fetch(`${BASE_URL}/api/public/agency/apex-overseas/intake`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -131,11 +131,17 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
       name: 'Aarav Mehta',
       phone_whatsapp: '+919811122233',
       target_country: 'UK',
-      highest_qualification: "Bachelor's Degree",
-      percentage_cgpa: '68%',
+      target_course_level: "Master's in Data Science",
+      highest_qualification: 'B.Com / BBA',
+      percentage_cgpa: '61%',
       year_of_passing: 2023,
-      backlogs: 2,
-      english_status_budget: 'IELTS 6.5 | Budget 24L INR',
+      gap_activity: 'Preparing for Exams / Unemployed',
+      backlogs: 8,
+      backlogs_label: '6–10',
+      english_status: 'Not Taken Yet',
+      budget_funding: 'Need 100% Education Loan | Budget ₹15–25L',
+      prior_visa_refusal: 'Yes (Canada 2024)',
+      english_status_budget: 'Not Taken Yet | Need 100% Education Loan | Budget ₹15–25L',
     }),
   });
   assert.equal(intakeRes.status, 201);
@@ -198,8 +204,11 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   assert.equal(counselorReportRes.status, 200);
   const { report } = await counselorReportRes.json();
   assert.equal(report.student_name, 'Aarav Mehta');
+  assert.equal(report.target_course_level, "Master's in Data Science");
+  assert.equal(report.prior_visa_refusal, 'Yes (Canada 2024)');
   assert.ok(typeof report.output_b.visa_risk_score === 'number');
   assert.ok(report.output_b.risk_score_explanation);
+  assert.ok(report.output_b.senior_red_flag_alerts.length >= 4);
   assert.ok(report.output_b.country_visa_brief);
   assert.equal(report.output_b.country_visa_brief.country, 'UK');
   assert.ok(report.output_b.country_visa_brief.financial_proof_rule.includes('28'));

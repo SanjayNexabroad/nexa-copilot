@@ -243,6 +243,13 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     `ALTER TABLE global_visa_rules ADD COLUMN IF NOT EXISTS credibility_interview_triggers TEXT NOT NULL DEFAULT '';`,
     `ALTER TABLE global_visa_rules ADD COLUMN IF NOT EXISTS last_updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();`,
     `ALTER TABLE global_visa_rules ADD COLUMN IF NOT EXISTS source_summary TEXT NOT NULL DEFAULT 'Curated policy baseline';`,
+    `ALTER TABLE student_reports ADD COLUMN IF NOT EXISTS target_course_level TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE student_reports ADD COLUMN IF NOT EXISTS gap_activity TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE student_reports ADD COLUMN IF NOT EXISTS backlogs_label TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE student_reports ADD COLUMN IF NOT EXISTS english_status TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE student_reports ADD COLUMN IF NOT EXISTS budget_funding TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE student_reports ADD COLUMN IF NOT EXISTS prior_visa_refusal TEXT NOT NULL DEFAULT 'No';`,
+    `ALTER TABLE student_reports ADD COLUMN IF NOT EXISTS document_excerpt TEXT NOT NULL DEFAULT '';`,
   ];
   for (const stmt of alterStatements) {
     await db.query(stmt);
