@@ -22,6 +22,7 @@ import { api } from '../lib/api';
 import { RiskBadge } from '../components/RiskBadge';
 import type {
   Agency,
+  AgencyUpsellServices,
   Counselor,
   PartnerUniversity,
   StudentReportAdminRow,
@@ -51,6 +52,14 @@ export function AdminDashboard() {
   const [visaRules, setVisaRules] = useState<VisaRule[]>([]);
   const [syncingRules, setSyncingRules] = useState(false);
   const [rulesMessage, setRulesMessage] = useState('');
+  const [upsellServices, setUpsellServices] = useState<AgencyUpsellServices>({
+    ielts_coaching: true,
+    education_loan: true,
+    sop_visa_docs: true,
+    foreign_language: false,
+  });
+  const [savingServices, setSavingServices] = useState(false);
+  const [servicesSavedMsg, setServicesSavedMsg] = useState('');
   const [qrPng, setQrPng] = useState('');
 
   // Form states
@@ -82,6 +91,9 @@ export function AdminDashboard() {
       ]);
 
       setAgency(overviewRes.agency);
+      if (overviewRes.agency.upsell_services) {
+        setUpsellServices(overviewRes.agency.upsell_services);
+      }
       setIntakeUrl(overviewRes.intakeUrl);
       setLeads(leadsRes.leads);
       setPartners(partnersRes.universities);
@@ -199,6 +211,22 @@ export function AdminDashboard() {
       setError(err instanceof Error ? err.message : 'Failed to sync country visa rules');
     } finally {
       setSyncingRules(false);
+    }
+  };
+
+  const handleToggleService = async (key: keyof AgencyUpsellServices) => {
+    const next = { ...upsellServices, [key]: !upsellServices[key] };
+    setUpsellServices(next);
+    setSavingServices(true);
+    setServicesSavedMsg('');
+    try {
+      await api.agency.updateServices(next);
+      setServicesSavedMsg('Saved');
+      setTimeout(() => setServicesSavedMsg(''), 1800);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update services');
+    } finally {
+      setSavingServices(false);
     }
   };
 
@@ -640,38 +668,59 @@ export function AdminDashboard() {
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs sm:text-sm">
-                    <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       <tr>
-                        <th className="px-4 py-3">University Name</th>
-                        <th className="px-4 py-3">Country</th>
-                        <th className="px-4 py-3">Level</th>
-                        <th className="px-4 py-3">Min %</th>
-                        <th className="px-4 py-3">Max Backlogs</th>
-                        <th className="px-4 py-3">Min IELTS/PTE</th>
-                        <th className="px-4 py-3">Max Gap</th>
-                        <th className="px-4 py-3">Commission Tier</th>
-                        <th className="px-4 py-3">Intake</th>
+                        <th className="px-3.5 py-3">University Name</th>
+                        <th className="px-3.5 py-3">Country</th>
+                        <th className="px-3.5 py-3">Level &amp; Streams</th>
+                        <th className="px-3.5 py-3">Non-Rel OK</th>
+                        <th className="px-3.5 py-3">Min %</th>
+                        <th className="px-3.5 py-3">Backlogs</th>
+                        <th className="px-3.5 py-3">IELTS / PTE</th>
+                        <th className="px-3.5 py-3">MOI</th>
+                        <th className="px-3.5 py-3">Gap</th>
+                        <th className="px-3.5 py-3">Tuition / Deposit</th>
+                        <th className="px-3.5 py-3">Commission</th>
+                        <th className="px-3.5 py-3">Intakes &amp; Notes</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {partners.map((u) => (
                         <tr key={u.id} className="hover:bg-slate-50">
-                          <td className="px-4 py-3 font-semibold text-slate-900">
+                          <td className="px-3.5 py-3 font-semibold text-slate-900">
                             {u.university_name}
                           </td>
-                          <td className="px-4 py-3 text-slate-700">{u.country}</td>
-                          <td className="px-4 py-3 text-slate-600">{u.course_level}</td>
-                          <td className="px-4 py-3 text-slate-700">{u.min_percentage}%</td>
-                          <td className="px-4 py-3 text-slate-700">{u.max_backlogs}</td>
-                          <td className="px-4 py-3 text-slate-700">{u.min_english_score}</td>
-                          <td className="px-4 py-3 text-slate-700">{u.max_study_gap} yrs</td>
-                          <td className="px-4 py-3">
-                            <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
+                          <td className="px-3.5 py-3 text-slate-700">{u.country}</td>
+                          <td className="px-3.5 py-3 text-slate-600">
+                            <div className="font-medium text-slate-800">{u.course_level}</div>
+                            <div className="text-[11px] text-slate-500">{u.key_streams}</div>
+                          </td>
+                          <td className="px-3.5 py-3 text-slate-700">{u.non_relevant_bg_ok}</td>
+                          <td className="px-3.5 py-3 text-slate-700">{u.min_percentage}%</td>
+                          <td className="px-3.5 py-3 text-slate-700">{u.max_backlogs}</td>
+                          <td className="px-3.5 py-3 text-slate-700">
+                            {u.min_ielts} / {u.min_pte}
+                          </td>
+                          <td className="px-3.5 py-3 text-slate-700">{u.moi_accepted}</td>
+                          <td className="px-3.5 py-3 text-slate-700">{u.max_study_gap}y</td>
+                          <td className="px-3.5 py-3 text-slate-700">
+                            <div>{u.annual_tuition_fee || '—'}</div>
+                            <div className="text-[11px] text-slate-500">
+                              Dep: {u.initial_deposit || '—'}
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-3">
+                            <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700">
                               {u.commission_tier}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-slate-600">{u.intake}</td>
+                          <td className="px-3.5 py-3 text-slate-600 max-w-xs">
+                            <div className="font-medium text-slate-700">{u.intake}</div>
+                            {u.special_notes && (
+                              <div className="text-[11px] text-amber-700">{u.special_notes}</div>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -760,6 +809,47 @@ export function AdminDashboard() {
                     </div>
                   ))
                 )}
+              </div>
+
+              {/* Agency Upsell / Service Menu (4 Checkboxes) */}
+              <div className="mt-6 border-t border-slate-200 pt-5">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-slate-900">
+                      Agency Upsell / Service Menu
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      AI only instructs counselors to pitch the services your branch offers.
+                    </p>
+                  </div>
+                  {(savingServices || servicesSavedMsg) && (
+                    <span className="text-xs font-semibold text-emerald-600">
+                      {savingServices ? 'Saving...' : servicesSavedMsg}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                  {[
+                    { key: 'ielts_coaching' as const, label: 'In-House IELTS / PTE Coaching' },
+                    { key: 'education_loan' as const, label: 'Education Loan Assistance' },
+                    { key: 'sop_visa_docs' as const, label: 'SOP / Visa Documentation Services' },
+                    { key: 'foreign_language' as const, label: 'German / Foreign Language Classes' },
+                  ].map((item) => (
+                    <label
+                      key={item.key}
+                      className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={upsellServices[item.key]}
+                        onChange={() => void handleToggleService(item.key)}
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      {item.label}
+                    </label>
+                  ))}
+                </div>
               </div>
             </div>
 

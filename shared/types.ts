@@ -1,11 +1,19 @@
 export type RiskLevel = 'Low' | 'Medium' | 'High';
 export type LeadStatus = 'Unassigned' | 'Assigned';
 
+export interface AgencyUpsellServices {
+  ielts_coaching: boolean;
+  education_loan: boolean;
+  sop_visa_docs: boolean;
+  foreign_language: boolean;
+}
+
 export interface Agency {
   id: string;
   name: string;
   slug: string;
   email: string;
+  upsell_services?: AgencyUpsellServices;
   created_at: string;
 }
 
@@ -24,12 +32,20 @@ export interface PartnerUniversity {
   university_name: string;
   country: string;
   course_level: string;
+  key_streams: string;
+  non_relevant_bg_ok: string;
   min_percentage: number;
   max_backlogs: number;
+  min_ielts: number;
+  min_pte: number;
+  moi_accepted: string;
   min_english_score: string;
   max_study_gap: number;
+  annual_tuition_fee: string;
+  initial_deposit: string;
   commission_tier: string;
   intake: string;
+  special_notes: string;
   created_at: string;
 }
 
@@ -86,6 +102,11 @@ export interface MatchedUniversity {
   university_name: string;
   country: string;
   course_level: string;
+  key_streams?: string;
+  annual_tuition_fee?: string;
+  initial_deposit?: string;
+  moi_accepted?: string;
+  special_notes?: string;
   commission_tier: string;
   intake: string;
   match_confidence: 'Strong Match' | 'Conditional Match' | 'Stretch Match';

@@ -6,6 +6,7 @@ import { getDb } from '../db/index.js';
 import { analyzeStudentIntake } from '../services/analyzer.js';
 import { extractDocumentExcerpt } from '../services/documentParser.js';
 import type {
+  AgencyUpsellServices,
   CounselorPrivateReport,
   OutputA,
   PartnerUniversity,
@@ -97,8 +98,13 @@ router.post('/agency/:slug/intake', upload.single('document'), async (req, res) 
     };
 
     const db = await getDb();
-    const agencyRes = await db.query<{ id: string; name: string; slug: string }>(
-      'SELECT id, name, slug FROM agencies WHERE slug = $1 LIMIT 1',
+    const agencyRes = await db.query<{
+      id: string;
+      name: string;
+      slug: string;
+      upsell_services: AgencyUpsellServices | null;
+    }>(
+      'SELECT id, name, slug, upsell_services FROM agencies WHERE slug = $1 LIMIT 1',
       [req.params.slug.toLowerCase()],
     );
     const agency = agencyRes.rows[0];
@@ -111,8 +117,12 @@ router.post('/agency/:slug/intake', upload.single('document'), async (req, res) 
       db.query<VisaRule>('SELECT * FROM global_visa_rules ORDER BY country ASC'),
       db.query<PartnerUniversity>(
         `SELECT id, agency_id, university_name, country, course_level,
+                key_streams, non_relevant_bg_ok,
                 min_percentage::float AS min_percentage, max_backlogs,
-                min_english_score, max_study_gap, commission_tier, intake, created_at
+                min_ielts::float AS min_ielts, min_pte, moi_accepted,
+                min_english_score, max_study_gap,
+                annual_tuition_fee, initial_deposit,
+                commission_tier, intake, special_notes, created_at
          FROM partner_universities
          WHERE agency_id = $1`,
         [agency.id],
@@ -122,6 +132,12 @@ router.post('/agency/:slug/intake', upload.single('document'), async (req, res) 
     const analysis = await analyzeStudentIntake({
       input,
       agencyName: agency.name,
+      upsellServices: agency.upsell_services || {
+        ielts_coaching: true,
+        education_loan: true,
+        sop_visa_docs: true,
+        foreign_language: false,
+      },
       allVisaRules: allRulesRes.rows,
       partners: partnersRes.rows,
     });

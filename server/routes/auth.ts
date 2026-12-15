@@ -101,7 +101,7 @@ router.post('/signup', async (req, res) => {
     }>(
       `INSERT INTO agencies (id, name, slug, email, password_hash)
        VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, name, slug, email, created_at`,
+       RETURNING id, name, slug, email, upsell_services, created_at`,
       [id, name, slug, email, passwordHash],
     );
 
@@ -133,9 +133,10 @@ router.post('/login', async (req, res) => {
       slug: string;
       email: string;
       password_hash: string;
+      upsell_services: unknown;
       created_at: string;
     }>(
-      'SELECT id, name, slug, email, password_hash, created_at FROM agencies WHERE email = $1 LIMIT 1',
+      'SELECT id, name, slug, email, password_hash, upsell_services, created_at FROM agencies WHERE email = $1 LIMIT 1',
       [email],
     );
 
@@ -154,6 +155,7 @@ router.post('/login', async (req, res) => {
         name: row.name,
         slug: row.slug,
         email: row.email,
+        upsell_services: row.upsell_services,
         created_at: row.created_at,
       },
     });
@@ -176,8 +178,9 @@ router.get('/me', requireAgencyAdmin, async (req: AuthenticatedRequest, res) => 
       name: string;
       slug: string;
       email: string;
+      upsell_services: unknown;
       created_at: string;
-    }>('SELECT id, name, slug, email, created_at FROM agencies WHERE id = $1 LIMIT 1', [
+    }>('SELECT id, name, slug, email, upsell_services, created_at FROM agencies WHERE id = $1 LIMIT 1', [
       req.agencyId,
     ]);
 

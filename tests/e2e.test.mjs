@@ -97,6 +97,25 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   assert.equal(uploadRes.status, 200);
   const uploadData = await uploadRes.json();
   assert.equal(uploadData.insertedCount, 4);
+  assert.equal(uploadData.universities[0].min_ielts, 6);
+  assert.ok(uploadData.universities[0].annual_tuition_fee);
+  assert.ok(uploadData.universities[0].initial_deposit);
+
+  // 3b. Save Agency Upsell / Service Menu (4 Checkboxes)
+  const svcRes = await fetch(`${BASE_URL}/api/agency/services`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: sessionCookie,
+    },
+    body: JSON.stringify({
+      ielts_coaching: true,
+      education_loan: true,
+      sop_visa_docs: true,
+      foreign_language: false,
+    }),
+  });
+  assert.equal(svcRes.status, 200);
 
   // 4. Add Counselor (Zero Passwords)
   const counselorRes = await fetch(`${BASE_URL}/api/agency/counselors`, {
@@ -214,17 +233,19 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   assert.ok(report.output_b.country_visa_brief.financial_proof_rule.includes('28'));
   assert.ok(report.output_b.matched_partner_universities.length > 0);
   assert.ok(report.output_b.matched_partner_universities[0].counselor_pitch_angle);
+  assert.ok(report.output_b.matched_partner_universities[0].annual_tuition_fee);
+  assert.ok(report.output_b.matched_partner_universities[0].initial_deposit);
   assert.ok(report.output_b.opening_counseling_script.length > 20);
   assert.ok(report.output_b.point_by_point_script.length >= 5);
   assert.ok(report.output_b.common_objections_and_rebuttals.length >= 3);
 
-  // 11. Verify Country Visa Rules & Cron Refresh Endpoint
+  // 11. Verify Country Visa Rules (Top 8 Countries) & Cron Refresh Endpoint
   const rulesRes = await fetch(`${BASE_URL}/api/agency/visa-rules`, {
     headers: { Cookie: sessionCookie },
   });
   assert.equal(rulesRes.status, 200);
   const rulesData = await rulesRes.json();
-  assert.ok(rulesData.rules.length >= 7);
+  assert.ok(rulesData.rules.length >= 8);
 
   const unauthCronRes = await fetch(`${BASE_URL}/api/cron/refresh-visa-rules`, {
     method: 'POST',
@@ -238,5 +259,5 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   assert.equal(authCronRes.status, 200);
   const cronData = await authCronRes.json();
   assert.equal(cronData.ok, true);
-  assert.ok(cronData.updatedCount >= 7);
+  assert.ok(cronData.updatedCount >= 8);
 });

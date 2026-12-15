@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type {
+  AgencyUpsellServices,
   CountryVisaBrief,
   OutputA,
   OutputB,
@@ -57,6 +58,11 @@ const OutputBSchema = z.object({
       university_name: z.string().min(1),
       country: z.string().min(1),
       course_level: z.string().min(1),
+      key_streams: z.string().optional(),
+      annual_tuition_fee: z.string().optional(),
+      initial_deposit: z.string().optional(),
+      moi_accepted: z.string().optional(),
+      special_notes: z.string().optional(),
       commission_tier: z.string().min(1),
       intake: z.string().min(1),
       match_confidence: z.enum(['Strong Match', 'Conditional Match', 'Stretch Match']),
@@ -290,6 +296,9 @@ function scorePartnerUniversities(
   const currentYear = new Date().getFullYear();
   const studyGap = Math.max(0, currentYear - input.year_of_passing);
   const pct = parsePercentageEquivalent(input.percentage_cgpa);
+  const english = parseEnglishDetails(input.english_status || input.english_status_budget);
+  const streamCheck = detectStreamMismatch(input.highest_qualification, input.target_course_level);
+  const budgetCheck = detectBudgetConstraints(input.budget_funding || input.english_status_budget);
 
   const countryMatches = partners.filter(
     (u) => u.country.toLowerCase() === effectiveCountry.trim().toLowerCase(),
@@ -321,7 +330,50 @@ function scorePartnerUniversities(
       notes.push(`Study gap (${studyGap}y) within ${u.max_study_gap}y limit`);
     } else {
       score -= 20;
-      notes.push(`Gap (${studyGap}y) exceeds ${u.max_study_gap}y standard limit`);
+      notes.push(`Gap (${studyGap}y) exceeds ${u.max_study_gap}y limit`);
+    }
+
+    // Numeric IELTS / PTE & MOI check
+    const minIelts = Number(u.min_ielts || 6.0);
+    const minPte = Number(u.min_pte || 59);
+    const moiLower = (u.moi_accepted || '').toLowerCase();
+    const acceptsMoi = moiLower.startsWith('yes');
+
+    if (english.hasScore) {
+      if (english.ieltsEq >= minIelts) {
+        notes.push(`Meets English min (IELTS ${minIelts} / PTE ${minPte})`);
+      } else {
+        score -= 18;
+        notes.push(`English (~${english.ieltsEq}) below IELTS ${minIelts} / PTE ${minPte}`);
+      }
+    } else if (english.isMoi || !english.hasScore) {
+      if (acceptsMoi) {
+        score += 5;
+        notes.push(`MOI Accepted (${u.moi_accepted})`);
+      } else {
+        score -= 8;
+        notes.push(`No MOI waiver (${minIelts} IELTS / ${minPte} PTE needed)`);
+      }
+    }
+
+    // Stream / Non-Relevant Background check
+    const nonRelLower = (u.non_relevant_bg_ok || '').toLowerCase();
+    if (streamCheck.mismatch) {
+      if (nonRelLower === 'no') {
+        score -= 25;
+        notes.push('Strict relevant-background requirement');
+      } else if (nonRelLower.includes('business only') && !targetLevelLower.includes('mba') && !targetLevelLower.includes('business')) {
+        score -= 18;
+        notes.push(`Non-relevant background limited (${u.non_relevant_bg_ok})`);
+      } else if (nonRelLower.startsWith('yes')) {
+        score += 4;
+        notes.push(`Accepts non-relevant bg (${u.non_relevant_bg_ok})`);
+      }
+    }
+
+    // Deposit awareness for education loan / tight budget
+    if (budgetCheck.needsLoan && u.initial_deposit) {
+      notes.push(`Tuition ${u.annual_tuition_fee || 'N/A'} · Deposit ${u.initial_deposit}`);
     }
 
     if (targetLevelLower.includes('master') || targetLevelLower.includes('mba') || targetLevelLower.includes('ms')) {
@@ -396,6 +448,7 @@ function sanitizeOutputA(outputA: OutputA, partners: PartnerUniversity[]): Outpu
 function buildDeterministicAnalysis(
   input: StudentIntakeInput,
   agencyName: string,
+  upsellServices: AgencyUpsellServices,
   effectiveCountry: string,
   isOpenToSuggestions: boolean,
   visaRule: VisaRule | null,
@@ -437,7 +490,9 @@ function buildDeterministicAnalysis(
         'All semester transcripts & degree certificate',
         'Strong academic SOP highlighting core subjects',
       ],
-      upsell_opportunity: 'SOP & Academic Justification Package + Pathway Admissions Filing',
+      upsell_opportunity: upsellServices.sop_visa_docs
+        ? 'Agency SOP & Academic Justification Package'
+        : 'External Pathway / SOP Documentation Guidance',
     });
   } else if (pct < 65) {
     riskScore += 8;
@@ -548,7 +603,9 @@ function buildDeterministicAnalysis(
       action_item:
         'Offer conditional application via MOI-eligible partners now while enrolling in fast-track IELTS/PTE prep.',
       required_documents: ['12th English marksheet (for MOI check)', 'Passport copy'],
-      upsell_opportunity: 'In-House IELTS / PTE Crash Course Batch',
+      upsell_opportunity: upsellServices.ielts_coaching
+        ? 'Agency In-House IELTS / PTE Crash Course Batch'
+        : 'Target MOI-Waiver Partners or External IELTS Prep',
     });
   } else if (english.ieltsEq < minIelts) {
     riskScore += 16;
@@ -579,7 +636,9 @@ function buildDeterministicAnalysis(
         'Co-applicant KYC, ITR (2–3 yrs) & salary/business proof for education loan',
         '6-month bank statement',
       ],
-      upsell_opportunity: '100% Unsecured / Collateral Education Loan Partner Referral',
+      upsell_opportunity: upsellServices.education_loan
+        ? 'Agency Education Loan Desk (100% Unsecured / Collateral Loan Sanction)'
+        : 'Coordinate Direct Bank Loan Pre-Approval Before Deposit Deadline',
     });
     seniorAlerts.push({
       trigger: `Funding: ${input.budget_funding || 'Education Loan / Budget Sensitive'}`,
@@ -649,6 +708,14 @@ function buildDeterministicAnalysis(
 
   const countryBrief = buildCountryVisaBrief(effectiveCountry, visaRule);
 
+  if (upsellServices.foreign_language && ['germany', 'france'].includes(effectiveCountry.toLowerCase())) {
+    fixes.push({
+      action_item: `Enroll student in beginner ${effectiveCountry === 'Germany' ? 'German (A1/A2)' : 'French'} language prep to boost part-time job & visa readiness.`,
+      required_documents: ['Passport copy'],
+      upsell_opportunity: 'Agency In-House Foreign Language Classes',
+    });
+  }
+
   const output_b: OutputB = {
     visa_risk_score: riskScore,
     risk_level,
@@ -683,11 +750,16 @@ function buildDeterministicAnalysis(
       university_name: m.university_name,
       country: m.country,
       course_level: m.course_level,
+      key_streams: m.key_streams,
+      annual_tuition_fee: m.annual_tuition_fee,
+      initial_deposit: m.initial_deposit,
+      moi_accepted: m.moi_accepted,
+      special_notes: m.special_notes,
       commission_tier: m.commission_tier,
       intake: m.intake,
       match_confidence: m.confidence,
       match_rationale: m.rationale,
-      counselor_pitch_angle: `Position ${m.university_name} (${m.intake}) for ${input.target_course_level || m.course_level}, highlighting fast offer turnaround${budgetCheck.needsLoan ? ' for timely loan sanction' : ''} and post-study career ROI in ${m.country}.`,
+      counselor_pitch_angle: `Position ${m.university_name} (${m.intake}, Tuition: ${m.annual_tuition_fee || 'TBD'}, Initial Deposit: ${m.initial_deposit || 'TBD'}) for ${input.target_course_level || m.course_level}${m.special_notes ? `. Watch-out: ${m.special_notes}` : ''}.`,
     })),
     opening_counseling_script: `Hi ${input.name}, I just reviewed your ${displayCountry} profile from ${agencyName} for ${input.target_course_level || 'your target degree'} and you have a solid path for ${topIntake}. Specifically, we shortlisted partner options like ${topUniName} that fit your academic background${budgetCheck.needsLoan ? ' and education loan timeline' : ''}, provided we structure your ${issues[0]?.category.toLowerCase() ?? 'application'} cleanly. Are you free for a quick 10-minute call today so I can walk you through the shortlisted universities and fee waivers?`,
     point_by_point_script: [
@@ -751,6 +823,7 @@ function buildDeterministicAnalysis(
 function buildLlmPrompt(
   input: StudentIntakeInput,
   agencyName: string,
+  upsellServices: AgencyUpsellServices,
   effectiveCountry: string,
   isOpenToSuggestions: boolean,
   visaRule: VisaRule | null,
@@ -758,8 +831,17 @@ function buildLlmPrompt(
 ): string {
   const currentYear = new Date().getFullYear();
   const studyGap = Math.max(0, currentYear - input.year_of_passing);
+  const activeUpsells = [
+    upsellServices.ielts_coaching ? 'In-House IELTS/PTE Coaching' : null,
+    upsellServices.education_loan ? 'Education Loan Assistance' : null,
+    upsellServices.sop_visa_docs ? 'SOP / Visa Documentation Services' : null,
+    upsellServices.foreign_language ? 'German / Foreign Language Classes' : null,
+  ].filter(Boolean);
 
   return `You are Nexa Copilot, a 10-year veteran study abroad mentor arming a fresher counselor at "${agencyName}" to handle hidden visa & admission rejection triggers like an expert.
+
+AGENCY IN-HOUSE SERVICES AVAILABLE TO PITCH (ONLY pitch upsells from this list):
+${activeUpsells.length > 0 ? activeUpsells.join(', ') : 'None configured (focus purely on admission & visa fixes)'}
 
 Analyze this student's 10-field profile (+ optional attached resume/marksheet excerpt) against live Neon visa rules and the agency's partner universities below, and return ONLY valid JSON matching the exact schema.
 
@@ -787,12 +869,19 @@ ${
           university_name: u.university_name,
           country: u.country,
           course_level: u.course_level,
+          key_streams: u.key_streams,
+          non_relevant_bg_ok: u.non_relevant_bg_ok,
           min_percentage: u.min_percentage,
           max_backlogs: u.max_backlogs,
-          min_english_score: u.min_english_score,
+          min_ielts: u.min_ielts,
+          min_pte: u.min_pte,
+          moi_accepted: u.moi_accepted,
           max_study_gap: u.max_study_gap,
+          annual_tuition_fee: u.annual_tuition_fee,
+          initial_deposit: u.initial_deposit,
           commission_tier: u.commission_tier,
           intake: u.intake,
+          special_notes: u.special_notes,
           pre_score_notes: u.rationale,
         })),
       )
@@ -804,13 +893,13 @@ STRICT OUTPUT RULES:
    - Encouraging readiness summary + minor gap alert + "Connect with Senior Counselor" CTA.
    - STRICTLY WITHHOLD specific partner university names and exact step-by-step fixes.
 2. "output_b" (COUNSELOR-FACING EXPERT CHEAT SHEET):
-   - Catch hidden triggers: unexplained study gaps (2+ yrs without verifiable work), backlog history (cleared + active), academic stream mismatch (e.g. Commerce->Data Science or Eng->MBA with 0 exp), 100% education loan / tight budget (don't pitch ₹45L+ upfront deposit unis!), and prior visa refusals.
+   - Catch hidden triggers: unexplained study gaps (2+ yrs without verifiable work), backlog history (cleared + active), academic stream mismatch vs non_relevant_bg_ok, 100% education loan / tight budget vs annual_tuition_fee & initial_deposit, MOI waiver fit, regional/special notes, and prior visa refusals.
    - senior_red_flag_alerts: array of { trigger, fresher_mistake, senior_counselor_move } for every detected hidden trigger.
    - exact_issues: each with "visa_officer_impact".
-   - exact_fixes_and_upsells: each with "action_item", "required_documents" array, and "upsell_opportunity" (IELTS/PTE crash course, 100% education loan partner, gap/bridge SOP, refusal strategy).
-   - matched_partner_universities: up to 5 BEST matches strictly from the AGENCY PARTNER UNIVERSITIES list above (never invent names), preserving exact commission_tier & intake, plus "counselor_pitch_angle".
+   - exact_fixes_and_upsells: each with "action_item", "required_documents" array, and "upsell_opportunity" (strictly matching AGENCY IN-HOUSE SERVICES AVAILABLE TO PITCH when applicable).
+   - matched_partner_universities: up to 5 BEST matches strictly from the AGENCY PARTNER UNIVERSITIES list above (never invent names), preserving their exact key_streams, annual_tuition_fee, initial_deposit, moi_accepted, special_notes, commission_tier & intake, plus "counselor_pitch_angle".
    - opening_counseling_script: crisp 3-sentence opening hook.
-   - point_by_point_script: 5 detailed stages covering rapport, hidden rejection triggers, partner pitch, budget/loan/visa rules, and closing document ask.
+   - point_by_point_script: 5 detailed stages covering rapport, hidden rejection triggers, partner pitch, budget/deposit/loan/visa rules, and closing document ask.
    - common_objections_and_rebuttals: 3 realistic objections with word-for-word expert rebuttals.
 
 Return valid JSON matching:
@@ -824,7 +913,7 @@ Return valid JSON matching:
     "senior_red_flag_alerts": [{ "trigger": "string", "fresher_mistake": "string", "senior_counselor_move": "string" }],
     "exact_issues": [{ "category": "Academic" | "Study Gap" | "Backlogs" | "English Proficiency" | "Financial / Visa", "severity": "Low" | "Medium" | "High", "detail": "string", "visa_officer_impact": "string" }],
     "exact_fixes_and_upsells": [{ "action_item": "string", "required_documents": ["string"], "upsell_opportunity": "string" }],
-    "matched_partner_universities": [{ "university_name": "string", "country": "string", "course_level": "string", "commission_tier": "string", "intake": "string", "match_confidence": "Strong Match" | "Conditional Match" | "Stretch Match", "match_rationale": "string", "counselor_pitch_angle": "string" }],
+    "matched_partner_universities": [{ "university_name": "string", "country": "string", "course_level": "string", "key_streams": "string", "annual_tuition_fee": "string", "initial_deposit": "string", "moi_accepted": "string", "special_notes": "string", "commission_tier": "string", "intake": "string", "match_confidence": "Strong Match" | "Conditional Match" | "Stretch Match", "match_rationale": "string", "counselor_pitch_angle": "string" }],
     "opening_counseling_script": "string",
     "point_by_point_script": [{ "stage": "string", "key_point_to_highlight": "string", "exact_script": "string" }],
     "common_objections_and_rebuttals": [{ "likely_objection": "string", "expert_rebuttal": "string" }]
@@ -894,6 +983,7 @@ async function callOpenAIStructured(prompt: string, apiKey: string): Promise<unk
 export async function analyzeStudentIntake(params: {
   input: StudentIntakeInput;
   agencyName: string;
+  upsellServices?: AgencyUpsellServices;
   allVisaRules: VisaRule[];
   partners: PartnerUniversity[];
 }): Promise<{
@@ -903,6 +993,12 @@ export async function analyzeStudentIntake(params: {
   engine: 'gemini' | 'openai' | 'rules-fallback';
 }> {
   const { input, agencyName, allVisaRules, partners } = params;
+  const upsellServices: AgencyUpsellServices = params.upsellServices || {
+    ielts_coaching: true,
+    education_loan: true,
+    sop_visa_docs: true,
+    foreign_language: false,
+  };
   const currentYear = new Date().getFullYear();
   const studyGap = Math.max(0, currentYear - input.year_of_passing);
   const hasRefusal = detectPriorRefusal(input.prior_visa_refusal || 'No');
@@ -923,6 +1019,7 @@ export async function analyzeStudentIntake(params: {
   const prompt = buildLlmPrompt(
     input,
     agencyName,
+    upsellServices,
     effectiveCountry,
     isOpenToSuggestions,
     visaRule,
@@ -966,6 +1063,7 @@ export async function analyzeStudentIntake(params: {
   const deterministic = buildDeterministicAnalysis(
     input,
     agencyName,
+    upsellServices,
     effectiveCountry,
     isOpenToSuggestions,
     visaRule,

@@ -1,5 +1,6 @@
 import type {
   Agency,
+  AgencyUpsellServices,
   Counselor,
   CounselorPrivateReport,
   OutputA,
@@ -106,6 +107,11 @@ export const api = {
         '/api/agency/visa-rules/refresh',
         { method: 'POST' },
       ),
+    updateServices: (services: AgencyUpsellServices) =>
+      request<{ upsell_services: AgencyUpsellServices }>('/api/agency/services', {
+        method: 'PUT',
+        body: JSON.stringify(services),
+      }),
   },
   public: {
     agencyBySlug: (slug: string) =>

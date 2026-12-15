@@ -144,6 +144,26 @@ export const BASELINE_VISA_RULES: Array<Omit<VisaRule, 'last_updated_at' | 'sour
     key_visa_notes:
       'Using the Funds Transfer Scheme (FTS) dramatically strengthens financial credibility for South Asian applicants.',
   },
+  {
+    country: 'France',
+    visa_route: 'VLS-TS Long-Stay Student Visa + Etudes en France (Campus France)',
+    min_academic_pct: 55,
+    max_recommended_gap_years: 5,
+    typical_ielts_min: 6.0,
+    typical_pte_min: 55,
+    min_annual_budget_usd: 15000,
+    financial_proof_rule:
+      'Tuition deposit receipt + proof of EUR 7,380/year (EUR 615/month) living funds via bank balance, loan sanction, or French guarantor.',
+    post_study_work_rights:
+      'APS (Autorisation Provisoire de Séjour) / Recherche d’emploi: 1-year renewable (up to 2 years for Indian Masters graduates under bilateral pact).',
+    part_time_work_limit: '964 hours/year (~20 hours/week) allowed on student residence permit.',
+    dependents_policy:
+      'Spouse/dependents must apply via separate family reunification or long-stay visitor route after primary student validates VLS-TS.',
+    credibility_interview_triggers:
+      'Weak Campus France academic interview answers, unclear reason for choosing France/program, or unverified tuition deposit.',
+    key_visa_notes:
+      'Great fallback for business/management & gap profiles; many English-taught Grandes Écoles accept MOI waivers.',
+  },
 ];
 
 export async function initializeSchema(db: DbClient): Promise<void> {
@@ -155,6 +175,7 @@ export async function initializeSchema(db: DbClient): Promise<void> {
       slug TEXT NOT NULL UNIQUE,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
+      upsell_services JSONB NOT NULL DEFAULT '{"ielts_coaching":true,"education_loan":true,"sop_visa_docs":true,"foreign_language":false}'::jsonb,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
@@ -177,12 +198,20 @@ export async function initializeSchema(db: DbClient): Promise<void> {
       university_name TEXT NOT NULL,
       country TEXT NOT NULL,
       course_level TEXT NOT NULL,
+      key_streams TEXT NOT NULL DEFAULT 'All Streams',
+      non_relevant_bg_ok TEXT NOT NULL DEFAULT 'Conditional',
       min_percentage NUMERIC NOT NULL DEFAULT 50,
       max_backlogs INTEGER NOT NULL DEFAULT 10,
+      min_ielts NUMERIC NOT NULL DEFAULT 6.0,
+      min_pte NUMERIC NOT NULL DEFAULT 59,
+      moi_accepted TEXT NOT NULL DEFAULT 'No',
       min_english_score TEXT NOT NULL DEFAULT '6.0',
       max_study_gap INTEGER NOT NULL DEFAULT 5,
+      annual_tuition_fee TEXT NOT NULL DEFAULT '',
+      initial_deposit TEXT NOT NULL DEFAULT '',
       commission_tier TEXT NOT NULL DEFAULT 'Standard',
       intake TEXT NOT NULL DEFAULT 'Upcoming',
+      special_notes TEXT NOT NULL DEFAULT '',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
@@ -250,6 +279,15 @@ export async function initializeSchema(db: DbClient): Promise<void> {
     `ALTER TABLE student_reports ADD COLUMN IF NOT EXISTS budget_funding TEXT NOT NULL DEFAULT '';`,
     `ALTER TABLE student_reports ADD COLUMN IF NOT EXISTS prior_visa_refusal TEXT NOT NULL DEFAULT 'No';`,
     `ALTER TABLE student_reports ADD COLUMN IF NOT EXISTS document_excerpt TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE agencies ADD COLUMN IF NOT EXISTS upsell_services JSONB NOT NULL DEFAULT '{"ielts_coaching":true,"education_loan":true,"sop_visa_docs":true,"foreign_language":false}'::jsonb;`,
+    `ALTER TABLE partner_universities ADD COLUMN IF NOT EXISTS key_streams TEXT NOT NULL DEFAULT 'All Streams';`,
+    `ALTER TABLE partner_universities ADD COLUMN IF NOT EXISTS non_relevant_bg_ok TEXT NOT NULL DEFAULT 'Conditional';`,
+    `ALTER TABLE partner_universities ADD COLUMN IF NOT EXISTS min_ielts NUMERIC NOT NULL DEFAULT 6.0;`,
+    `ALTER TABLE partner_universities ADD COLUMN IF NOT EXISTS min_pte NUMERIC NOT NULL DEFAULT 59;`,
+    `ALTER TABLE partner_universities ADD COLUMN IF NOT EXISTS moi_accepted TEXT NOT NULL DEFAULT 'No';`,
+    `ALTER TABLE partner_universities ADD COLUMN IF NOT EXISTS annual_tuition_fee TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE partner_universities ADD COLUMN IF NOT EXISTS initial_deposit TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE partner_universities ADD COLUMN IF NOT EXISTS special_notes TEXT NOT NULL DEFAULT '';`,
   ];
   for (const stmt of alterStatements) {
     await db.query(stmt);

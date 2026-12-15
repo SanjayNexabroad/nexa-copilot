@@ -381,6 +381,35 @@ export function CounselorReportPage() {
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-slate-600">{u.match_rationale}</p>
+                      {(u.annual_tuition_fee || u.initial_deposit || u.moi_accepted || u.key_streams) && (
+                        <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-slate-600">
+                          {u.key_streams && (
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5">
+                              Streams: {u.key_streams}
+                            </span>
+                          )}
+                          {u.annual_tuition_fee && (
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5">
+                              Tuition: {u.annual_tuition_fee}
+                            </span>
+                          )}
+                          {u.initial_deposit && (
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5">
+                              Deposit: {u.initial_deposit}
+                            </span>
+                          )}
+                          {u.moi_accepted && (
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5">
+                              MOI: {u.moi_accepted}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {u.special_notes && (
+                        <p className="mt-1.5 text-[11px] font-medium text-amber-800">
+                          Note: {u.special_notes}
+                        </p>
+                      )}
                     </div>
                     <div className="shrink-0 text-xs font-medium text-slate-500 sm:text-right">
                       <div>

@@ -13,6 +13,7 @@ import { dispatchCounselorHandoff } from '../services/notifier.js';
 import { refreshGlobalVisaRules } from '../services/visaRuleUpdater.js';
 import type {
   Agency,
+  AgencyUpsellServices,
   Counselor,
   PartnerUniversity,
   RiskLevel,
@@ -42,9 +43,10 @@ router.get('/overview', async (req: AuthenticatedRequest, res) => {
     const agencyId = req.agencyId!;
 
     const [agencyRes, partnerCountRes, counselorCountRes, leadsCountRes] = await Promise.all([
-      db.query<Agency>('SELECT id, name, slug, email, created_at FROM agencies WHERE id = $1', [
-        agencyId,
-      ]),
+      db.query<Agency>(
+        'SELECT id, name, slug, email, upsell_services, created_at FROM agencies WHERE id = $1',
+        [agencyId],
+      ),
       db.query<{ count: string }>(
         'SELECT COUNT(*)::text AS count FROM partner_universities WHERE agency_id = $1',
         [agencyId],
@@ -106,8 +108,12 @@ router.get('/partners', async (req: AuthenticatedRequest, res) => {
     const db = await getDb();
     const result = await db.query<PartnerUniversity>(
       `SELECT id, agency_id, university_name, country, course_level,
+              key_streams, non_relevant_bg_ok,
               min_percentage::float AS min_percentage, max_backlogs,
-              min_english_score, max_study_gap, commission_tier, intake, created_at
+              min_ielts::float AS min_ielts, min_pte, moi_accepted,
+              min_english_score, max_study_gap,
+              annual_tuition_fee, initial_deposit,
+              commission_tier, intake, special_notes, created_at
        FROM partner_universities
        WHERE agency_id = $1
        ORDER BY country ASC, university_name ASC`,
@@ -147,24 +153,46 @@ router.post('/partners/upload', upload.single('file'), async (req: Authenticated
         const resRow = await tx.query<PartnerUniversity>(
           `INSERT INTO partner_universities (
             id, agency_id, university_name, country, course_level,
-            min_percentage, max_backlogs, min_english_score, max_study_gap,
-            commission_tier, intake
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            key_streams, non_relevant_bg_ok,
+            min_percentage, max_backlogs, min_ielts, min_pte, moi_accepted,
+            min_english_score, max_study_gap,
+            annual_tuition_fee, initial_deposit,
+            commission_tier, intake, special_notes
+          ) VALUES (
+            $1, $2, $3, $4, $5,
+            $6, $7,
+            $8, $9, $10, $11, $12,
+            $13, $14,
+            $15, $16,
+            $17, $18, $19
+          )
           RETURNING id, agency_id, university_name, country, course_level,
+                    key_streams, non_relevant_bg_ok,
                     min_percentage::float AS min_percentage, max_backlogs,
-                    min_english_score, max_study_gap, commission_tier, intake, created_at`,
+                    min_ielts::float AS min_ielts, min_pte, moi_accepted,
+                    min_english_score, max_study_gap,
+                    annual_tuition_fee, initial_deposit,
+                    commission_tier, intake, special_notes, created_at`,
           [
             crypto.randomUUID(),
             agencyId,
             u.university_name,
             u.country,
             u.course_level,
+            u.key_streams,
+            u.non_relevant_bg_ok,
             u.min_percentage,
             u.max_backlogs,
+            u.min_ielts,
+            u.min_pte,
+            u.moi_accepted,
             u.min_english_score,
             u.max_study_gap,
+            u.annual_tuition_fee,
+            u.initial_deposit,
             u.commission_tier,
             u.intake,
+            u.special_notes,
           ],
         );
         rows.push(resRow.rows[0]);
@@ -417,6 +445,37 @@ router.post('/leads/:id/assign', async (req: AuthenticatedRequest, res) => {
   } catch (err) {
     console.error('[agency/leads/assign] error:', err);
     res.status(500).json({ error: 'Failed to assign lead to counselor.' });
+  }
+});
+
+const UpsellServicesSchema = z.object({
+  ielts_coaching: z.boolean(),
+  education_loan: z.boolean(),
+  sop_visa_docs: z.boolean(),
+  foreign_language: z.boolean(),
+});
+
+router.put('/services', async (req: AuthenticatedRequest, res) => {
+  try {
+    const parsed = UpsellServicesSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid service menu settings.' });
+      return;
+    }
+
+    const db = await getDb();
+    const updated = await db.query<{ upsell_services: AgencyUpsellServices }>(
+      `UPDATE agencies
+       SET upsell_services = $1::jsonb
+       WHERE id = $2
+       RETURNING upsell_services`,
+      [JSON.stringify(parsed.data), req.agencyId],
+    );
+
+    res.json({ upsell_services: updated.rows[0]?.upsell_services || parsed.data });
+  } catch (err) {
+    console.error('[agency/services PUT] error:', err);
+    res.status(500).json({ error: 'Failed to save agency service menu.' });
   }
 });
 
