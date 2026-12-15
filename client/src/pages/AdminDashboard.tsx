@@ -788,54 +788,60 @@ export function AdminDashboard() {
           )}
 
           {handoffReceipt && (
-            <div className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <div className="flex items-center gap-2 font-display text-sm font-bold text-emerald-900">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    Dispatched {handoffReceipt.leadName} to {handoffReceipt.counselorName}
+            <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 font-display text-xs font-bold text-emerald-950 sm:text-sm">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                    <span className="truncate">
+                      {handoffReceipt.leadName} → {handoffReceipt.counselorName}
+                    </span>
                   </div>
-                  <p className="mt-0.5 text-xs text-emerald-800">
-                    {handoffReceipt.counselorWhatsapp ? `WhatsApp (${handoffReceipt.counselorWhatsapp}): ` : 'WhatsApp: '}
-                    {handoffReceipt.whatsappStatus === 'sent'
-                      ? 'Auto-sent via webhook'
-                      : 'Ready (1-click send below)'}{' '}
-                    · {handoffReceipt.counselorEmail ? `Email (${handoffReceipt.counselorEmail}): ` : 'Email: '}
-                    {handoffReceipt.emailStatus === 'sent'
-                      ? 'Auto-sent'
-                      : 'Ready (1-click email below)'}
+                  <p className="mt-0.5 truncate text-[11px] text-emerald-800">
+                    {handoffReceipt.counselorWhatsapp || 'WhatsApp'} (
+                    {handoffReceipt.whatsappStatus === 'sent' ? 'Auto-sent' : '1-click'}) ·{' '}
+                    {handoffReceipt.counselorEmail || 'Email'} (
+                    {handoffReceipt.emailStatus === 'sent' ? 'Auto-sent' : '1-click'})
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {handoffReceipt.whatsappStatus !== 'sent' && (
                     <a
                       href={handoffReceipt.whatsappDeepLink}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 whitespace-nowrap"
                     >
                       <MessageSquare className="h-3.5 w-3.5" />
-                      Send to {handoffReceipt.counselorName} on WhatsApp
+                      WhatsApp
                     </a>
                   )}
                   {handoffReceipt.emailStatus !== 'sent' && (
                     <a
                       href={handoffReceipt.emailMailtoLink}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
                     >
                       <Mail className="h-3.5 w-3.5" />
-                      Email {handoffReceipt.counselorName}
+                      Email
                     </a>
                   )}
                   <a
                     href={handoffReceipt.counselorReportUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
                   >
-                    View Cheat Sheet
-                    <ExternalLink className="h-3.5 w-3.5" />
+                    Cheat Sheet
+                    <ExternalLink className="h-3 w-3" />
                   </a>
+                  <button
+                    type="button"
+                    onClick={() => setHandoffReceipt(null)}
+                    className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100"
+                    title="Dismiss"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
               </div>
             </div>
@@ -845,10 +851,10 @@ export function AdminDashboard() {
           {/* SCREEN 1: INCOMING LEADS & DISPATCH QUEUE (HOME SCREEN)    */}
           {/* ========================================================== */}
           {screen === 'leads' && (
-            <div className="space-y-6">
+            <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h1 className="font-display text-xl font-extrabold text-slate-900">
+                  <h1 className="font-display text-lg font-extrabold text-slate-900 sm:text-xl">
                     Incoming Leads &amp; Dispatch Queue
                   </h1>
                   <p className="text-xs text-slate-500">
@@ -881,32 +887,32 @@ export function AdminDashboard() {
               </div>
 
               {/* 3 Top Summary Cards */}
-              <div className="grid gap-4 sm:grid-cols-3">
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                  <div className="text-xs font-semibold text-slate-500">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-xs">
+                  <div className="text-[11px] font-semibold text-slate-500">
                     Leads Evaluated This Month
                   </div>
-                  <div className="mt-2 font-display text-3xl font-extrabold text-slate-900">
+                  <div className="mt-1 font-display text-2xl font-extrabold text-slate-900">
                     {monthlyLeads}
                   </div>
                 </div>
 
                 <div
-                  className={`rounded-2xl border p-5 shadow-xs ${
+                  className={`rounded-xl border px-4 py-3.5 shadow-xs ${
                     unassignedCount > 0
                       ? 'border-amber-300 bg-amber-50/70'
                       : 'border-slate-200 bg-white'
                   }`}
                 >
                   <div
-                    className={`text-xs font-semibold ${
+                    className={`text-[11px] font-semibold ${
                       unassignedCount > 0 ? 'text-amber-800' : 'text-slate-500'
                     }`}
                   >
                     Unassigned / Waiting
                   </div>
                   <div
-                    className={`mt-2 font-display text-3xl font-extrabold ${
+                    className={`mt-1 font-display text-2xl font-extrabold ${
                       unassignedCount > 0 ? 'text-amber-900' : 'text-slate-900'
                     }`}
                   >
@@ -914,15 +920,15 @@ export function AdminDashboard() {
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                  <div className="text-xs font-semibold text-slate-500">Quota Used</div>
-                  <div className="mt-2 flex items-baseline gap-1.5 font-display text-2xl font-extrabold text-slate-900">
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-xs">
+                  <div className="text-[11px] font-semibold text-slate-500">Quota Used</div>
+                  <div className="mt-1 flex items-baseline gap-1.5 font-display text-xl font-extrabold text-slate-900">
                     {monthlyLeads}
-                    <span className="text-sm font-semibold text-slate-400">
+                    <span className="text-xs font-semibold text-slate-400">
                       / {monthlyQuota} AI Evaluations
                     </span>
                   </div>
-                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                     <div
                       className="h-full rounded-full bg-indigo-600"
                       style={{ width: `${quotaPct}%` }}
@@ -932,13 +938,13 @@ export function AdminDashboard() {
               </div>
 
               {/* Quick Filter Bar */}
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
                   {(['All', 'Unassigned', 'Assigned'] as const).map((f) => (
                     <button
                       key={f}
                       onClick={() => setLeadFilter(f)}
-                      className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                      className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
                         leadFilter === f
                           ? 'bg-indigo-600 text-white shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -949,14 +955,14 @@ export function AdminDashboard() {
                   ))}
                 </div>
 
-                <div className="relative sm:w-72">
-                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <div className="relative sm:w-64">
+                  <Search className="pointer-events-none absolute left-3 top-2 h-4 w-4 text-slate-400" />
                   <input
                     type="text"
                     value={leadSearch}
                     onChange={(e) => setLeadSearch(e.target.value)}
                     placeholder="Search student name or phone..."
-                    className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-9 pr-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
               </div>
@@ -964,7 +970,7 @@ export function AdminDashboard() {
               {/* Live Leads Table */}
               <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
                 {filteredLeads.length === 0 ? (
-                  <div className="px-6 py-14 text-center">
+                  <div className="px-6 py-12 text-center">
                     <p className="text-sm font-semibold text-slate-700">
                       {leads.length === 0
                         ? 'No student inquiries yet.'
@@ -976,25 +982,26 @@ export function AdminDashboard() {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs sm:text-sm">
+                    <table className="w-full text-left text-xs">
                       <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                         <tr>
-                          <th className="px-4 py-3">Time &amp; Source</th>
-                          <th className="px-4 py-3">Student &amp; WhatsApp</th>
-                          <th className="px-4 py-3">Target Country &amp; Course</th>
-                          <th className="px-4 py-3">AI Risk &amp; Fit</th>
-                          <th className="px-4 py-3 text-right">Handoff Action</th>
+                          <th className="px-3.5 py-2.5">Time</th>
+                          <th className="px-3.5 py-2.5">Student</th>
+                          <th className="px-3.5 py-2.5">Target</th>
+                          <th className="px-3.5 py-2.5">AI Risk &amp; Fit</th>
+                          <th className="px-3.5 py-2.5">Counselor</th>
+                          <th className="px-3.5 py-2.5 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
                         {filteredLeads.map((lead) => (
                           <tr key={lead.id} className="hover:bg-slate-50/70">
-                            <td className="px-4 py-3.5 whitespace-nowrap">
-                              <div className="text-xs font-medium text-slate-800">
+                            <td className="px-3.5 py-2.5 whitespace-nowrap">
+                              <div className="font-medium text-slate-800">
                                 {formatLeadTime(lead.created_at)}
                               </div>
                               <span
-                                className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                                   lead.intake_source === 'Desk QR'
                                     ? 'bg-indigo-50 text-indigo-700'
                                     : 'bg-slate-100 text-slate-600'
@@ -1004,11 +1011,11 @@ export function AdminDashboard() {
                               </span>
                             </td>
 
-                            <td className="px-4 py-3.5">
+                            <td className="px-3.5 py-2.5 whitespace-nowrap">
                               <div className="font-semibold text-slate-900">
                                 {lead.student_name}
                               </div>
-                              <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+                              <div className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500">
                                 <span>{lead.phone_whatsapp}</span>
                                 <button
                                   onClick={() =>
@@ -1030,112 +1037,117 @@ export function AdminDashboard() {
                               </div>
                             </td>
 
-                            <td className="px-4 py-3.5">
-                              <div className="font-semibold text-slate-800">
+                            <td className="px-3.5 py-2.5 max-w-[180px]">
+                              <div className="font-semibold text-slate-800 truncate">
                                 {lead.target_country}
                               </div>
-                              <div className="text-xs text-slate-500">
+                              <div
+                                className="text-[11px] text-slate-500 truncate"
+                                title={lead.target_course_level || ''}
+                              >
                                 {lead.target_course_level || 'Program not specified'}
                               </div>
                             </td>
 
-                            <td className="px-4 py-3.5">
+                            <td className="px-3.5 py-2.5 max-w-[180px]">
                               <RiskPill level={lead.risk_level} summary={lead.risk_summary} />
                             </td>
 
-                            <td className="px-4 py-3.5 text-right">
-                              <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                                {lead.status === 'Unassigned' ? (
-                                  counselors.length > 0 ? (
-                                    <div className="inline-flex items-center gap-2">
-                                      {assigningLeadId === lead.id && (
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
-                                      )}
-                                      <select
-                                        defaultValue=""
-                                        disabled={assigningLeadId === lead.id}
-                                        onChange={(e) => {
-                                          if (e.target.value) {
-                                            void handleAssignImmediate(lead, e.target.value);
-                                          }
-                                        }}
-                                        className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 focus:border-indigo-500 focus:outline-none"
-                                      >
-                                        <option value="" disabled>
-                                          Assign to Counselor ▾
-                                        </option>
-                                        {counselors.map((c) => (
-                                          <option key={c.id} value={c.id}>
-                                            {c.name}
-                                          </option>
-                                        ))}
-                                      </select>
-                                    </div>
-                                  ) : (
-                                    <button
-                                      onClick={() => setScreen('settings')}
-                                      className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
-                                    >
-                                      + Add Counselor
-                                    </button>
-                                  )
-                                ) : (
-                                  <div className="inline-flex flex-col items-end gap-1">
-                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                                      <CheckCircle2 className="h-3.5 w-3.5" />
-                                      Assigned to {lead.assigned_counselor_name || 'Counselor'}
-                                      {lead.assigned_at
-                                        ? ` (${new Date(lead.assigned_at).toLocaleTimeString([], {
-                                            hour: '2-digit',
-                                            minute: '2-digit',
-                                          })})`
-                                        : ''}
-                                    </span>
-                                    {(lead.assigned_counselor_whatsapp || lead.assigned_counselor_email) && (
-                                      <span className="text-[11px] text-slate-500">
-                                        {lead.assigned_counselor_whatsapp}
-                                        {lead.assigned_counselor_whatsapp && lead.assigned_counselor_email ? ' · ' : ''}
-                                        {lead.assigned_counselor_email}
-                                      </span>
+                            <td className="px-3.5 py-2.5 whitespace-nowrap">
+                              {lead.status === 'Unassigned' ? (
+                                counselors.length > 0 ? (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    {assigningLeadId === lead.id && (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
                                     )}
-                                    <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => void handleNotifyAssignedLead(lead)}
-                                        disabled={notifyingLeadId === lead.id}
-                                        className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
-                                      >
-                                        {notifyingLeadId === lead.id ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" />
-                                        ) : (
-                                          <MessageSquare className="h-3 w-3" />
-                                        )}
-                                        WhatsApp / Email Counselor
-                                      </button>
-                                      <Link
-                                        to={`/c/${lead.counselor_token}`}
-                                        target="_blank"
-                                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                                      >
-                                        View Cheat Sheet
-                                        <ExternalLink className="h-3 w-3" />
-                                      </Link>
-                                    </div>
+                                    <select
+                                      defaultValue=""
+                                      disabled={assigningLeadId === lead.id}
+                                      onChange={(e) => {
+                                        if (e.target.value) {
+                                          void handleAssignImmediate(lead, e.target.value);
+                                        }
+                                      }}
+                                      className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-800 focus:border-indigo-500 focus:outline-none"
+                                    >
+                                      <option value="" disabled>
+                                        Assign Counselor ▾
+                                      </option>
+                                      {counselors.map((c) => (
+                                        <option key={c.id} value={c.id}>
+                                          {c.name}
+                                        </option>
+                                      ))}
+                                    </select>
                                   </div>
+                                ) : (
+                                  <button
+                                    onClick={() => setScreen('settings')}
+                                    className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+                                  >
+                                    + Add Counselor
+                                  </button>
+                                )
+                              ) : (
+                                <div
+                                  title={`${lead.assigned_counselor_whatsapp || ''} ${lead.assigned_counselor_email || ''}`.trim()}
+                                >
+                                  <div className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                    <span>{lead.assigned_counselor_name || 'Assigned'}</span>
+                                  </div>
+                                  {lead.assigned_at && (
+                                    <div className="text-[11px] text-slate-500">
+                                      {new Date(lead.assigned_at).toLocaleTimeString([], {
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {lead.status === 'Assigned' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleNotifyAssignedLead(lead)}
+                                      disabled={notifyingLeadId === lead.id}
+                                      title="Send or preview WhatsApp & Email alert to counselor"
+                                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+                                    >
+                                      {notifyingLeadId === lead.id ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                      ) : (
+                                        <MessageSquare className="h-3 w-3" />
+                                      )}
+                                      Send Alert
+                                    </button>
+                                    <Link
+                                      to={`/c/${lead.counselor_token}`}
+                                      target="_blank"
+                                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      Cheat Sheet
+                                      <ExternalLink className="h-3 w-3" />
+                                    </Link>
+                                  </>
                                 )}
                                 <button
                                   type="button"
                                   onClick={() => void handleReanalyzeLead(lead)}
                                   disabled={reanalyzingLeadId === lead.id}
-                                  title="Re-run AI evaluation with latest rules & partner sheet"
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                                  title="Re-Analyze with latest rules & partner sheet"
+                                  className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50 hover:text-indigo-600 disabled:opacity-60"
                                 >
                                   {reanalyzingLeadId === lead.id ? (
-                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                   ) : (
-                                    <Sparkles className="h-3 w-3 text-indigo-600" />
+                                    <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
                                   )}
-                                  Re-Analyze
                                 </button>
                               </div>
                             </td>
