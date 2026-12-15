@@ -154,6 +154,23 @@ export interface CountryVisaBrief {
   rules_last_updated: string;
 }
 
+export interface CountryRecommendation {
+  rank: number;
+  country: string;
+  visa_success_outlook: string;
+  why_it_fits: string;
+  watch_out?: string;
+}
+
+export interface MultiCountryComparison {
+  best_fit_country: string;
+  best_fit_reason: string;
+  backup_country: string;
+  backup_reason: string;
+  countries_evaluated: CountryRecommendation[];
+  country_pitch_script: string;
+}
+
 /**
  * Output B (Counselor-Facing):
  * Detailed expert cheat sheet equipping even a fresher counselor with
@@ -165,6 +182,7 @@ export interface OutputB {
   risk_level: RiskLevel;
   risk_score_explanation?: string;
   profile_snapshot: string;
+  multi_country_comparison?: MultiCountryComparison;
   senior_red_flag_alerts?: Array<{
     trigger: string;
     fresher_mistake: string;

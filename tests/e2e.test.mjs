@@ -290,4 +290,47 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   const cronData = await authCronRes.json();
   assert.equal(cronData.ok, true);
   assert.ok(cronData.updatedCount >= 8);
+
+  // 12. Verify Multi-Country Profile Match ("Not Sure / Open to Suggestions")
+  const multiIntakeRes = await fetch(`${BASE_URL}/api/public/agency/apex-overseas/intake`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Karthik Rao',
+      phone_whatsapp: '+919849012345',
+      target_country: 'Not Sure / Open to Suggestions',
+      target_course_level: "Master's in Data Science / CS",
+      highest_qualification: 'B.Tech / B.E. (CSE / IT)',
+      percentage_cgpa: '65%',
+      year_of_passing: 2023,
+      gap_activity: 'Working Full-Time',
+      backlogs: 6,
+      backlogs_label: '6–10',
+      english_status: 'IELTS 6.0',
+      budget_funding: 'Need 100% Education Loan | Budget ₹15–25L',
+      prior_visa_refusal: 'No',
+      intake_source: 'Web Link',
+    }),
+  });
+  assert.equal(multiIntakeRes.status, 201);
+  const multiIntakeData = await multiIntakeRes.json();
+  assert.ok(multiIntakeData.output_a.encouraging_summary.includes('eligible for'));
+  assert.ok(!multiIntakeData.output_a.encouraging_summary.includes('Hertfordshire'));
+
+  const leadsAfterMultiRes = await fetch(`${BASE_URL}/api/agency/leads`, {
+    headers: { Cookie: sessionCookie },
+  });
+  const leadsAfterMulti = await leadsAfterMultiRes.json();
+  const karthikLead = leadsAfterMulti.leads.find((l) => l.student_name === 'Karthik Rao');
+  assert.ok(karthikLead);
+
+  const karthikReportRes = await fetch(
+    `${BASE_URL}/api/public/counselor-report/${karthikLead.counselor_token}`,
+  );
+  assert.equal(karthikReportRes.status, 200);
+  const { report: karthikReport } = await karthikReportRes.json();
+  assert.ok(karthikReport.output_b.multi_country_comparison);
+  assert.equal(karthikReport.output_b.multi_country_comparison.best_fit_country, 'UK');
+  assert.ok(karthikReport.output_b.multi_country_comparison.backup_country);
+  assert.ok(karthikReport.output_b.multi_country_comparison.country_pitch_script.length > 30);
 });

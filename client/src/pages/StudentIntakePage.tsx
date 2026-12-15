@@ -26,7 +26,7 @@ const COUNTRIES = [
   'Germany',
   'Ireland',
   'New Zealand',
-  'Open to Suggestions',
+  'Not Sure / Open to Suggestions',
 ];
 
 const COURSE_PRESETS = [

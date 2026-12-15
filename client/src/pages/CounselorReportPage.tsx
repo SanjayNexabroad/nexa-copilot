@@ -217,6 +217,67 @@ export function CounselorReportPage() {
           )}
         </div>
 
+        {/* Multi-Country Comparison (When Student Selected "Not Sure / Open to Suggestions") */}
+        {output_b.multi_country_comparison && (
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-6 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Globe2 className="h-5 w-5 text-emerald-700" />
+                <h2 className="font-display text-base font-bold text-emerald-950">
+                  Multi-Country Profile Match &amp; Country Comparison Script
+                </h2>
+              </div>
+              <button
+                onClick={() =>
+                  void copyValue(
+                    output_b.multi_country_comparison!.country_pitch_script,
+                    'country-pitch',
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-300 hover:bg-emerald-100"
+              >
+                <Copy className="h-3 w-3" />
+                {copiedKey === 'country-pitch' ? 'Copied Pitch!' : 'Copy Country Pitch'}
+              </button>
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-emerald-300 bg-white p-4">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                  #1 Best-Fit Country (Highest Visa Fit &amp; Commission)
+                </div>
+                <div className="mt-1 font-display text-lg font-extrabold text-slate-900">
+                  Recommend {output_b.multi_country_comparison.best_fit_country} First
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                  {output_b.multi_country_comparison.best_fit_reason}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">
+                  #2 Backup Country Option
+                </div>
+                <div className="mt-1 font-display text-lg font-extrabold text-slate-900">
+                  {output_b.multi_country_comparison.backup_country}
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                  {output_b.multi_country_comparison.backup_reason}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 rounded-xl bg-white p-4 ring-1 ring-emerald-200">
+              <div className="text-xs font-bold text-emerald-900">
+                Ready-to-Use 3-Sentence Country Pitch Script
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
+                &ldquo;{output_b.multi_country_comparison.country_pitch_script}&rdquo;
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Senior Red-Flag Alerts (Hidden Rejection Triggers) */}
         {output_b.senior_red_flag_alerts && output_b.senior_red_flag_alerts.length > 0 && (
           <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-6 shadow-sm">
