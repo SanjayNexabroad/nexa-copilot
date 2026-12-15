@@ -80,6 +80,11 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(body),
       }),
+    updateCounselor: (id: string, body: { name: string; whatsapp: string; email: string }) =>
+      request<{ counselor: Counselor }>(`/api/agency/counselors/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
     deleteCounselor: (id: string) =>
       request<{ ok: boolean }>(`/api/agency/counselors/${id}`, { method: 'DELETE' }),
     qr: () =>

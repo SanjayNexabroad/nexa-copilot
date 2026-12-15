@@ -73,6 +73,21 @@ export function CounselorReportPage() {
   const { output_b } = report;
   const cleanPhone = report.phone_whatsapp.replace(/[^0-9]/g, '');
 
+  const crmClipboardText = [
+    `Name: ${report.student_name}`,
+    `Phone/WhatsApp: ${report.phone_whatsapp}`,
+    `Target Country: ${report.target_country}`,
+    `Target Course: ${report.target_course_level || 'N/A'}`,
+    `Qualification: ${report.highest_qualification}`,
+    `Score: ${report.percentage_cgpa}`,
+    `Passing Year & Activity: ${report.year_of_passing} (${report.gap_activity || 'N/A'})`,
+    `Backlogs: ${report.backlogs_label || report.backlogs}`,
+    `English: ${report.english_status || report.english_status_budget}`,
+    `Budget & Funding: ${report.budget_funding || 'N/A'}`,
+    `Prior Visa Refusal: ${report.prior_visa_refusal || 'No'}`,
+    `AI Risk: ${output_b.risk_level} (${output_b.visa_risk_score}/100)`,
+  ].join('\n');
+
   const fullScriptCopyText = [
     `Opening Hook:\n${output_b.opening_counseling_script}`,
     ...(output_b.point_by_point_script || []).map(
@@ -117,6 +132,13 @@ export function CounselorReportPage() {
                   <MessageSquare className="h-3.5 w-3.5" />
                   WhatsApp
                 </a>
+                <button
+                  onClick={() => void copyValue(crmClipboardText, 'crm-copy')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  {copiedKey === 'crm-copy' ? 'Copied for CRM!' : 'Copy Details for CRM'}
+                </button>
               </div>
             </div>
           </div>

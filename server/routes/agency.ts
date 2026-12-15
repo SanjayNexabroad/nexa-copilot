@@ -281,6 +281,41 @@ router.post('/counselors', async (req: AuthenticatedRequest, res) => {
   }
 });
 
+router.put('/counselors/:id', async (req: AuthenticatedRequest, res) => {
+  try {
+    const parsed = CounselorSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid counselor input' });
+      return;
+    }
+
+    const db = await getDb();
+    const updated = await db.query<Counselor>(
+      `UPDATE counselors
+       SET name = $1, whatsapp = $2, email = $3
+       WHERE id = $4 AND agency_id = $5
+       RETURNING id, agency_id, name, whatsapp, email, created_at`,
+      [
+        parsed.data.name,
+        parsed.data.whatsapp,
+        parsed.data.email,
+        req.params.id,
+        req.agencyId,
+      ],
+    );
+
+    if (updated.rows.length === 0) {
+      res.status(404).json({ error: 'Counselor not found.' });
+      return;
+    }
+
+    res.json({ counselor: updated.rows[0] });
+  } catch (err) {
+    console.error('[agency/counselors PUT] error:', err);
+    res.status(500).json({ error: 'Failed to update counselor.' });
+  }
+});
+
 router.delete('/counselors/:id', async (req: AuthenticatedRequest, res) => {
   try {
     const db = await getDb();
