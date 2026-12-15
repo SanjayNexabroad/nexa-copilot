@@ -400,6 +400,22 @@ test('Nexa Copilot end-to-end B2B workflow (Onboarding -> Intake -> Handoff -> C
   // Must NOT pitch University Canada West (MBA Masters) to a 12th CS student!
   assert.equal(sanjayReport.output_b.matched_partner_universities.length, 0);
   assert.ok(sanjayReport.output_b.no_match_guidance);
+  assert.ok(!sanjayReport.output_b.no_match_guidance.includes("Master's in"));
+  assert.ok(sanjayReport.output_b.no_match_guidance.includes('Data Science / CS'));
+  // Spoken scripts must use first name only and conversational financial phrasing (no raw DB strings)
+  assert.ok(sanjayReport.output_b.opening_counseling_script.includes('Hi Sanjay,'));
+  assert.ok(!sanjayReport.output_b.opening_counseling_script.includes('Hi Sanjay Rai'));
+  assert.ok(
+    !sanjayReport.output_b.point_by_point_script[2].exact_script.includes("Master's in"),
+  );
+  assert.ok(
+    !sanjayReport.output_b.point_by_point_script[3].exact_script.includes(
+      'mandatory for most UG/PG',
+    ),
+  );
+  assert.ok(
+    sanjayReport.output_b.point_by_point_script[3].exact_script.includes('PAL letter'),
+  );
   // Must catch INR budget shortfall & impossible progression
   assert.ok(sanjayReport.output_b.budget_math_summary.toLowerCase().includes('shortfall'));
   assert.ok(

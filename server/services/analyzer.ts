@@ -116,6 +116,66 @@ const DualAnalysisSchema = z.object({
   output_b: OutputBSchema,
 });
 
+function getFirstName(fullName: string): string {
+  return fullName.trim().split(/\s+/)[0] || fullName.trim();
+}
+
+function extractCleanSubject(targetCourse: string): string {
+  const trimmed = targetCourse.trim();
+  if (!trimmed) return 'your preferred field';
+  const stripped = trimmed
+    .replace(/^(?:master'?s|masters|msc|m\.sc\.?|ms|m\.tech|bachelor'?s|bachelors|bsc|b\.sc\.?|b\.tech|b\.e\.?|pg\s*diploma|diploma)\s*(?:in|of)?\s+/i, '')
+    .replace(/^mba\s*\/\s*/i, '')
+    .trim();
+  return stripped || trimmed;
+}
+
+function getConversationalFinancialPhrase(country: string): string {
+  switch (country.toLowerCase()) {
+    case 'canada':
+      return 'tuition plus mandatory CAD 20,635 living funds and PAL letter';
+    case 'uk':
+      return 'tuition plus 9 months of UKVI living funds';
+    case 'australia':
+      return 'tuition plus AUD 29,710 in living funds';
+    case 'usa':
+      return '1st-year tuition and living proof for your I-20';
+    case 'germany':
+      return 'tuition plus the EUR 11,904 blocked account';
+    case 'ireland':
+      return 'upfront tuition plus EUR 10,000 in living proof';
+    case 'france':
+      return 'tuition plus EUR 7,380 in living proof';
+    case 'new zealand':
+      return 'tuition plus NZD 20,000 in living funds';
+    default:
+      return '1st-year tuition and mandatory visa living funds';
+  }
+}
+
+function getConversationalPswPhrase(country: string): string {
+  switch (country.toLowerCase()) {
+    case 'canada':
+      return 'up to 3 years of post-study work permit (PGWP)';
+    case 'uk':
+      return 'up to 2 years of Graduate Route post-study work';
+    case 'australia':
+      return '2 to 3 years of post-study work rights';
+    case 'usa':
+      return '12 months of OPT (or up to 36 months for STEM degrees)';
+    case 'germany':
+      return '18 months of job-seeker stay back';
+    case 'ireland':
+      return '1 to 2 years of post-study work rights';
+    case 'france':
+      return '1 to 2 years of post-study stay back';
+    case 'new zealand':
+      return 'up to 3 years of post-study work rights';
+    default:
+      return 'post-study work rights';
+  }
+}
+
 function parsePercentageEquivalent(raw: string): number {
   const cleaned = raw.trim().toLowerCase();
   const numMatch = cleaned.match(/\d+(\.\d+)?/);
@@ -686,14 +746,17 @@ function evaluateCountryAndPartners(
     }
 
     // No compatible university in the chosen country! Pivot honestly instead of matching wrong stream/level.
+    const cleanSubject = extractCleanSubject(input.target_course_level);
     const altPivots = [...allCompatible].sort((a, b) => b.score - a.score).slice(0, 3);
     const altCountries = Array.from(new Set(altPivots.map((u) => `${u.university_name} (${u.country} · ${u.course_level})`)));
     const noMatchGuidance =
       partners.length === 0
         ? `No partner universities have been uploaded yet in your agency Excel sheet.`
-        : `No direct ${levelInfo.eligibleLevel} partner university for "${input.target_course_level || 'this stream'}" matched in ${input.target_country} in your Excel sheet.${
+        : `No direct ${levelInfo.eligibleLevel} partner university for "${
+            levelInfo.impossibleProgression ? cleanSubject : input.target_course_level || 'this stream'
+          }" matched in ${input.target_country} in your Excel sheet.${
             altCountries.length > 0
-              ? ` Pivot the student to compatible partners in other countries: ${altCountries.join(', ')}.`
+              ? ` Pivot to: ${altCountries.join(', ')}.`
               : ` Ask your agency owner to add ${levelInfo.eligibleLevel} ${targetStream.toUpperCase()} partners for ${input.target_country}, or pitch a compatible pathway.`
           }`;
 
@@ -919,6 +982,11 @@ function buildDeterministicAnalysis(
   const maxCountryGap = visaRule ? visaRule.max_recommended_gap_years : 4;
   const minIelts = visaRule ? Number(visaRule.typical_ielts_min) : 6.0;
 
+  const firstName = getFirstName(input.name);
+  const cleanSubject = extractCleanSubject(input.target_course_level);
+  const financialPhrase = getConversationalFinancialPhrase(effectiveCountry);
+  const pswPhrase = getConversationalPswPhrase(effectiveCountry);
+
   // 1. Impossible Academic Progression (e.g. 12th Grade -> Master's/MBA)
   if (levelInfo.impossibleProgression) {
     riskScore += 30;
@@ -941,7 +1009,7 @@ function buildDeterministicAnalysis(
       trigger: `Impossible Progression: ${input.highest_qualification} → ${input.target_course_level}`,
       fresher_mistake: 'Quotes Master’s universities or misses that 12th-pass students cannot enter a Master’s/MBA.',
       senior_counselor_move:
-        `"${input.name}, since you have completed ${input.highest_qualification}, universities abroad require a Bachelor's degree before a Master's—so let's shortlist top Bachelor's programs in your field so you graduate cleanly with full post-study work rights."`,
+        `"${firstName}, since you have completed ${input.highest_qualification}, universities abroad require a Bachelor's degree before a Master's—so let's shortlist top Bachelor's programs in ${cleanSubject} so you graduate cleanly with full post-study work rights."`,
     });
   }
 
@@ -1214,10 +1282,10 @@ function buildDeterministicAnalysis(
 
   // Natural Senior Indian Counselor Script Tone
   const openingHook = levelInfo.impossibleProgression
-    ? `Hi ${input.name}, I just reviewed your profile for ${effectiveCountry}. Having ${input.percentage_cgpa} in ${input.highest_qualification} with ${input.backlogs_label || input.backlogs} backlogs${english.hasScore ? ` and ${input.english_status}` : ''} is a solid start, and since you've just finished 12th, let's plan your Bachelor's pathway smartly so your visa and budget align cleanly. Are you and your parents free for a quick 10-minute call today?`
+    ? `Hi ${firstName}, I just reviewed your profile for ${effectiveCountry}. Having ${input.percentage_cgpa} in ${input.highest_qualification} with ${input.backlogs_label || input.backlogs} backlogs${english.hasScore ? ` and ${input.english_status}` : ''} is a solid start, and since you've just finished 12th, let's plan your Bachelor's pathway in ${cleanSubject} smartly so your visa and budget align cleanly. Are you and your parents free for a quick 10-minute call today?`
     : topUniName
-      ? `Hi ${input.name}, I just reviewed your profile for ${displayCountry}. Having ${input.percentage_cgpa} in ${input.highest_qualification} with ${input.backlogs_label || input.backlogs} backlogs${english.hasScore ? ` and ${input.english_status}` : ''} puts you in a strong position, and we already have partner options like ${topUniName} for ${topIntake}. Before we lock applications, tell me—are you strictly fixed on ${effectiveCountry}, or open to comparing countries where your ${input.budget_funding || `₹${budgetLakhs}L`} budget fits even more comfortably?`
-      : `Hi ${input.name}, I just reviewed your profile for ${displayCountry}. Having ${input.percentage_cgpa} in ${input.highest_qualification} with ${input.backlogs_label || input.backlogs} backlogs${english.hasScore ? ` and ${input.english_status}` : ''} gives us clear options, and I want to walk you through the smartest university and budget fit so we don't waste application fees. Do you have 5 minutes to discuss?`;
+      ? `Hi ${firstName}, I just reviewed your profile for ${displayCountry}. Having ${input.percentage_cgpa} in ${input.highest_qualification} with ${input.backlogs_label || input.backlogs} backlogs${english.hasScore ? ` and ${input.english_status}` : ''} puts you in a strong position, and we already have partner options like ${topUniName} for ${topIntake}. Before we lock applications, tell me—are you strictly fixed on ${effectiveCountry}, or open to comparing countries where your ${input.budget_funding || `₹${budgetLakhs}L`} budget fits even more comfortably?`
+      : `Hi ${firstName}, I just reviewed your profile for ${displayCountry}. Having ${input.percentage_cgpa} in ${input.highest_qualification} with ${input.backlogs_label || input.backlogs} backlogs${english.hasScore ? ` and ${input.english_status}` : ''} gives us clear options, and I want to walk you through the smartest university and budget fit so we don't waste application fees. Do you have 5 minutes to discuss?`;
 
   const output_b: OutputB = {
     visa_risk_score: riskScore,
@@ -1292,8 +1360,10 @@ function buildDeterministicAnalysis(
           ? `Pitch ${topUniName} (${topIntake}) with clear career & post-study work ROI.`
           : 'Be transparent if no direct partner matches in the chosen country and pivot smartly.',
         exact_script: topUniName
-          ? `"Looking at your ${levelInfo.eligibleLevel} eligibility and ${input.target_course_level || 'course'} interest, ${topUniName} is a strong match for ${topIntake}—their entry criteria fit you well, and through ${agencyName} we can fast-track your offer and check early-bird fee waivers."`
-          : `"To be completely honest with you, for ${input.target_course_level || 'this exact program'} in ${effectiveCountry}, we should be selective rather than wasting application fees—let's compare our top compatible ${levelInfo.eligibleLevel} partner options across UK/Europe/Ireland where acceptance and post-study work ROI are much stronger."`,
+          ? `"Looking at your ${levelInfo.eligibleLevel} eligibility and ${cleanSubject} interest, ${topUniName} is a strong match for ${topIntake}—their entry criteria fit you well, and through ${agencyName} we can fast-track your offer and check early-bird fee waivers."`
+          : levelInfo.impossibleProgression
+            ? `"To be completely honest with you, for a ${cleanSubject} pathway after 12th in ${effectiveCountry}, we should be selective rather than wasting application fees—let's compare our top compatible ${levelInfo.eligibleLevel} partner options across UK/Europe/Ireland where acceptance and post-study work ROI are much stronger."`
+            : `"To be completely honest with you, for ${cleanSubject} in ${effectiveCountry}, we should be selective rather than wasting application fees—let's compare our top compatible ${levelInfo.eligibleLevel} partner options across UK/Europe/Ireland where acceptance and post-study work ROI are much stronger."`,
       },
       {
         stage: '4. Real INR Budget, Funding & Visa Policy',
@@ -1303,11 +1373,11 @@ function buildDeterministicAnalysis(
             ? budgetCheck.isSelfFunded
               ? `"One practical thing to plan with your parents right now: ${effectiveCountry} needs roughly ₹${Math.round(
                   budgetEval.totalRequiredLakhs,
-                )}L in 1st-year tuition + living proof (${visaRule?.financial_proof_rule || 'mandatory visa funds'}). Since you are self-funding around ₹${budgetLakhs}L, we can either top up liquid funds by ~₹${budgetEval.shortfallLakhs}L or look at destinations where ₹${budgetLakhs}L covers everything comfortably."`
+                )}L upfront for ${financialPhrase}. Since you are self-funding around ₹${budgetLakhs}L, we can either top up liquid funds by ~₹${budgetEval.shortfallLakhs}L or look at destinations where ₹${budgetLakhs}L covers everything comfortably."`
               : `"On finances, ${effectiveCountry} requires roughly ₹${Math.round(
                   budgetEval.totalRequiredLakhs,
-                )}L for tuition + living proof. Since you're planning an education loan, let's lock a fast conditional offer first so your loan gets sanctioned well ahead of the deposit deadline."`
-            : `"Budget-wise, your ₹${budgetLakhs}L plan aligns well with ${effectiveCountry} (${visaRule?.financial_proof_rule || 'tuition + living proof'}). Plus after graduation, ${visaRule?.post_study_work_rights || 'post-study work rights'} give you solid time to recover your investment."`,
+                )}L upfront for ${financialPhrase}. Since you're planning an education loan, let's lock a fast conditional offer first so your loan gets sanctioned well ahead of the deposit deadline."`
+            : `"Budget-wise, your ₹${budgetLakhs}L plan aligns well with ${effectiveCountry} (${financialPhrase}). Plus after graduation, ${pswPhrase} gives you solid time to recover your investment."`,
       },
       {
         stage: '5. Closing Next Step & WhatsApp Document Ask',
@@ -1384,6 +1454,10 @@ function buildLlmPrompt(
 
   return `You are a 10-year veteran Indian study abroad senior counselor mentoring a junior counselor at "${agencyName}".
 Speak like a warm, practical, senior Hyderabad/Indian counselor talking to students and parents (NEVER stiff Western HR phrasing like "Tell me what excites you about this field").
+CRITICAL SCRIPT STYLE RULES:
+- Address the student naturally by FIRST NAME ONLY ("Hi ${getFirstName(input.name)},"), never full name.
+- NEVER paste raw technical database rules or parenthetical clauses inside spoken script quotes—use conversational wording (e.g. "${getConversationalFinancialPhrase(effectiveCountry)}") and let the Live Policy card show the technical text.
+- If the student made an impossible progression pick (e.g. 12th grade choosing Master's), NEVER repeat "for Master's" back as if they qualify—say "for a ${extractCleanSubject(input.target_course_level)} pathway after 12th".
 
 AGENCY IN-HOUSE SERVICES AVAILABLE TO PITCH (ONLY pitch upsells from this list, AND NEVER pitch an education loan if the student selected Self-Funded unless clearly framed as an optional shortfall bridge):
 ${activeUpsells.length > 0 ? activeUpsells.join(', ') : 'None configured'}
